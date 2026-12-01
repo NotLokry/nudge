@@ -1,4 +1,5 @@
 """Microphone recording and local Whisper transcription."""
+import logging
 import os
 import threading
 
@@ -32,7 +33,11 @@ class Recorder:
                 stream = sd.InputStream(
                     samplerate=SAMPLE_RATE, channels=1, dtype="float32",
                     callback=lambda indata, *_: self._chunks.append(indata[:, 0].copy()))
-                stream.start()
+                try:
+                    stream.start()
+                except Exception:
+                    stream.close()
+                    raise
             except Exception as e:
                 raise RuntimeError("No microphone") from e
             self._chunks = []
@@ -78,9 +83,15 @@ class Transcriber:
         self._model = None
         self._lock = threading.Lock()
 
-    def _run(self, model, audio):
-        segments, _ = model.transcribe(audio, language="en", vad_filter=True)
+    def _run(self, model, audio, vad=True):
+        segments, _ = model.transcribe(audio, language="en", vad_filter=vad)
         return " ".join(s.text.strip() for s in segments).strip()
+
+    def _load_cpu(self):
+        from faster_whisper import WhisperModel
+
+        self._model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
+        self.device = "cpu"
 
     def warm_up(self) -> None:
         with self._lock:
@@ -91,14 +102,22 @@ class Transcriber:
 
             try:
                 model = WhisperModel(self.model_size, device="cuda", compute_type="float16")
-                # Construction can succeed while the first inference fails (missing DLLs).
-                self._run(model, np.zeros(SAMPLE_RATE, dtype="float32"))
-                self.device = "cuda"
-            except Exception:
-                model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
-                self.device = "cpu"
-            self._model = model
+                # Construction can succeed while inference fails (missing DLLs). Probe with
+                # vad_filter=False so the encoder really runs (VAD would drop pure silence).
+                self._run(model, np.zeros(SAMPLE_RATE, dtype="float32"), vad=False)
+                self._model, self.device = model, "cuda"
+            except Exception as e:
+                logging.warning("CUDA unavailable, falling back to CPU: %r", e)
+                self._load_cpu()
 
     def transcribe(self, audio: np.ndarray) -> str:
         self.warm_up()
-        return self._run(self._model, audio)
+        try:
+            return self._run(self._model, audio)
+        except Exception as e:
+            if self.device != "cuda":
+                raise
+            logging.warning("CUDA transcribe failed, switching to CPU: %r", e)
+            with self._lock:
+                self._load_cpu()
+            return self._run(self._model, audio)
