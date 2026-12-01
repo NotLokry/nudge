@@ -11,16 +11,17 @@ NOW = datetime(2026, 12, 1, 10, 0)  # Tuesday
 
 class FakeRecorder:
     def __init__(self, fail=False):
-        self.fail, self.recording = fail, False
+        self.fail, self.recording, self.kept = fail, False, b""
 
     def start(self):
         if self.fail:
             raise RuntimeError("No microphone")
         self.recording = True
+        self.kept = b"audio"
 
     def stop(self):
         self.recording = False
-        return b"audio"
+        return self.kept
 
 
 class FakeTranscriber:
@@ -204,3 +205,19 @@ def test_time_only_input_keeps_text(tmp_path):
     assert r.text == "At 3" and r.due_at == datetime(2026, 12, 1, 15, 0)
     api.save_edit(r.id, "at 4")
     assert api._store.get(r.id).text == "At 4" and api._store.get(r.id).due_at.hour == 16
+
+
+def test_stop_after_auto_stop_still_transcribes(tmp_path):
+    api = make(tmp_path, "buy milk")
+    api._recorder.recording, api._recorder.kept = False, b"audio"
+    res = api.stop_recording()
+    assert res["ok"] and api._store.get(res["id"]).text == "Buy milk"
+
+
+def test_bad_requests_do_not_raise(tmp_path):
+    api = make(tmp_path)
+    r = api._store.add(Parsed("a"), NOW)
+    bad = {"ok": False, "error": "Bad request"}
+    assert api.snooze(r.id, "2 weeks") == bad
+    assert api.add_text(None) == bad and api.save_edit(r.id, 5) == bad
+    assert api.banner_action("nope") == bad

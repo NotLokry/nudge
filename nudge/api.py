@@ -7,6 +7,7 @@ from nudge.parser import format_for_edit, parse
 log = logging.getLogger(__name__)
 _JUNK = {"thank you", "thanks for watching", "you", "bye"}
 _DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+_BAD = {"ok": False, "error": "Bad request"}
 _SNOOZE = {"30m": timedelta(minutes=30), "1h": timedelta(hours=1), "3h": timedelta(hours=3),
            "10m": timedelta(minutes=10)}
 
@@ -118,6 +119,8 @@ class Api:
 
     # ---- adding ----
     def add_text(self, text: str) -> dict:
+        if not isinstance(text, str):
+            return _BAD
         if not text.strip():
             return {"ok": False, "error": "Empty reminder"}
         now = self._clock()
@@ -133,10 +136,12 @@ class Api:
         return {"ok": True}
 
     def stop_recording(self) -> dict:
-        if not self._recorder.recording:
+        # stop() is idempotent: after the max-length auto-stop it still returns the kept audio
+        audio = self._recorder.stop()
+        if audio is None or len(audio) == 0:
             return {"ok": False, "error": "Not recording"}
         try:
-            text = self._transcriber.transcribe(self._recorder.stop())
+            text = self._transcriber.transcribe(audio)
         except Exception:
             log.exception("transcription failed")
             return {"ok": False, "error": "Transcription failed"}
@@ -153,11 +158,15 @@ class Api:
         self._store.uncomplete(id)
         self._commit()
 
-    def snooze(self, id: str, what: str) -> None:
+    def snooze(self, id: str, what: str):
+        if what not in ("30m", "1h", "3h", "tomorrow"):
+            return _BAD
         self._store.snooze(id, self._snooze_until(what, self._clock()))
         self._commit(True)
 
     def save_edit(self, id: str, text: str) -> dict:
+        if not isinstance(text, str):
+            return _BAD
         if not text.strip():
             return {"ok": False, "error": "Empty reminder"}
         now = self._clock()
@@ -183,7 +192,7 @@ class Api:
         return {"ok": True}
 
     # ---- banner ----
-    def banner_action(self, action: str, id: str = None) -> None:
+    def banner_action(self, action: str, id: str = None):
         now, cur = self._clock(), self._scheduler.current
         if action == "done":
             self._store.complete(id, now)
@@ -191,10 +200,8 @@ class Api:
                 cur.items = [r for r in cur.items if r.id != id]  # ponytail: no refill from `more`
             self._store.save()
             self._scheduler.on_user_action()
-            if cur and cur.items:
-                self.on_change()
-            else:
-                self.on_change()
+            self.on_change()
+            if not (cur and cur.items):
                 self._close_banner()
             return
         if action in ("snooze_all_1h", "snooze_10m", "snooze_1h"):
@@ -210,6 +217,8 @@ class Api:
             self._close_banner()
         elif action == "open":
             self._close_banner("open")
+        else:
+            return _BAD
 
     def banner_resize(self, height_px: int) -> None:
         self.on_banner_resize(height_px)
