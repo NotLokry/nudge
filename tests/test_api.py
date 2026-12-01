@@ -1,0 +1,206 @@
+from datetime import datetime, time, timedelta
+
+import pytest
+
+from nudge.api import Api, is_junk_transcript, item_view
+from nudge.models import Banner, Parsed, Recurrence, Reminder
+from nudge.store import Store
+
+NOW = datetime(2026, 12, 1, 10, 0)  # Tuesday
+
+
+class FakeRecorder:
+    def __init__(self, fail=False):
+        self.fail, self.recording = fail, False
+
+    def start(self):
+        if self.fail:
+            raise RuntimeError("No microphone")
+        self.recording = True
+
+    def stop(self):
+        self.recording = False
+        return b"audio"
+
+
+class FakeTranscriber:
+    def __init__(self, text="", boom=False):
+        self.text, self.boom = text, boom
+
+    def transcribe(self, audio):
+        if self.boom:
+            raise ValueError("x")
+        return self.text
+
+
+class FakeScheduler:
+    def __init__(self):
+        self.current, self.actions, self.closed = None, 0, 0
+
+    def on_user_action(self):
+        self.actions += 1
+
+    def banner_closed(self):
+        self.closed += 1
+
+
+def make(tmp_path, text="", fail=False, boom=False):
+    store = Store(tmp_path / "d.json")
+    sched = FakeScheduler()
+    api = Api(store, sched, FakeRecorder(fail), FakeTranscriber(text, boom), clock=lambda: NOW)
+    api.calls = []
+    api.on_change = lambda: api.calls.append("change")
+    api.on_banner_action = lambda a: api.calls.append(a)
+    return api
+
+
+def test_junk_transcripts():
+    for t in ["", "  ", ".", "Thank you.", "you", " Thanks for watching! "]:
+        assert is_junk_transcript(t)
+    assert not is_junk_transcript("call mum")
+
+
+def test_silent_recording_creates_nothing(tmp_path):
+    api = make(tmp_path, "Thank you.")
+    api.start_recording()
+    assert api.stop_recording() == {"ok": False, "error": "Didn't catch that"}
+    assert api._store.reminders == []
+
+
+def test_recording_creates_parsed_item(tmp_path):
+    api = make(tmp_path, "call the dentist at 3")
+    api.start_recording()
+    res = api.stop_recording()
+    assert res["ok"] and api._store.get(res["id"]).due_at == datetime(2026, 12, 1, 15, 0)
+
+
+def test_mic_missing(tmp_path):
+    assert make(tmp_path, fail=True).start_recording() == {"ok": False, "error": "No microphone found"}
+
+
+def test_stop_without_start_and_transcribe_failure(tmp_path):
+    assert make(tmp_path).stop_recording() == {"ok": False, "error": "Not recording"}
+    api = make(tmp_path, boom=True)
+    api.start_recording()
+    assert api.stop_recording() == {"ok": False, "error": "Transcription failed"}
+
+
+def test_add_text_blank(tmp_path):
+    assert make(tmp_path).add_text("  ") == {"ok": False, "error": "Empty reminder"}
+
+
+def test_meta_labels():
+    now = NOW
+    assert item_view(Reminder("a", "x", now, due_at=datetime(2026, 12, 1, 8, 0)), now)["meta"] == "overdue 2h"
+    assert item_view(Reminder("a", "x", now, due_at=datetime(2026, 12, 1, 9, 45)), now)["meta"] == "overdue 15m"
+    assert item_view(Reminder("a", "x", now, due_at=datetime(2026, 12, 1, 15, 0)), now)["meta"] == "15:00"
+    assert item_view(Reminder("a", "x", now, due_at=datetime(2026, 12, 2, 9, 0)), now)["meta"] == "tomorrow 09:00"
+    assert item_view(Reminder("a", "x", now, due_at=datetime(2026, 12, 4, 9, 0)), now)["meta"] == "Fri 09:00"
+    assert item_view(Reminder("a", "x", now, due_at=datetime(2026, 12, 20, 9, 0)), now)["meta"] == "Dec 20"
+    assert item_view(Reminder("a", "x", now, recurrence=Recurrence("weekly", days=[0, 2])), now)["meta"] == "↻ Mon, Wed"
+    assert item_view(Reminder("a", "x", now, recurrence=Recurrence("every_n_days", n=3)), now)["meta"] == "↻ every 3 days"
+    assert item_view(Reminder("a", "x", now, due_at=datetime(2026, 12, 2, 9, 0),
+                              recurrence=Recurrence("daily", time="09:00")), now)["meta"] == "↻ daily 09:00"
+    assert item_view(Reminder("a", "x", now - timedelta(days=2)), now)["meta"] == "2d ago"
+    assert item_view(Reminder("a", "x", now), now)["meta"] == ""
+    v = item_view(Reminder("a", "x", now, due_at=datetime(2026, 12, 1, 8, 0)), now)
+    assert v["overdue"] and not v["recurring"]
+
+
+def test_list_shapes_and_done_groups(tmp_path):
+    api = make(tmp_path)
+    s = api._store
+    for text, when in [("t", NOW - timedelta(hours=1)), ("w", datetime(2026, 11, 30, 9, 0)),
+                       ("e", datetime(2026, 11, 20, 9, 0)), ("t2", NOW - timedelta(minutes=5))]:
+        r = s.add(Parsed(text), NOW)
+        s.complete(r.id, when)
+    later = s.add(Parsed("later"), NOW)
+    s.snooze(later.id, datetime(2026, 12, 2, 8, 0))
+    d = api.list()
+    assert [x["text"] for x in d["later"]] == ["later"] and d["later"][0]["meta"] == "until tomorrow 08:00"
+    assert d["open"] == []
+    assert [(x["text"], x["when"]) for x in d["done"]["today"]] == [("t2", "09:55"), ("t", "09:00")]
+    assert [(x["text"], x["when"]) for x in d["done"]["week"]] == [("w", "Mon")]
+    assert [(x["text"], x["when"]) for x in d["done"]["earlier"]] == [("e", "Nov 20")]
+    assert d["settings"] == {"quiet_start": "23:00", "quiet_end": "08:00"}
+
+
+def test_mutations_and_snooze(tmp_path):
+    api = make(tmp_path)
+    s = api._store
+    r = s.add(Parsed("a"), NOW)
+    api.snooze(r.id, "tomorrow")
+    assert s.get(r.id).snoozed_until == datetime(2026, 12, 2, 8, 0)
+    api.snooze(r.id, "30m")
+    assert s.get(r.id).snoozed_until == NOW + timedelta(minutes=30)
+    api.complete(r.id)
+    assert s.get(r.id).done_at == NOW
+    api.uncomplete(r.id)
+    assert s.get(r.id).done_at is None
+    api.delete(r.id)
+    assert s.get(r.id) is None
+    assert api._scheduler.actions == 3 and "change" in api.calls and s.path.exists()
+
+
+def test_set_quiet_hours(tmp_path):
+    api = make(tmp_path)
+    assert api.set_quiet_hours("22:30", "07:15")["ok"]
+    assert api._store.settings.quiet_start == time(22, 30)
+    assert not api.set_quiet_hours("25:00", "x")["ok"]
+    assert api._store.settings.quiet_end == time(7, 15)
+
+
+def test_edit_round_trip_via_api(tmp_path):
+    api = make(tmp_path)
+    r = api._store.add(Parsed("Call the dentist", due_at=datetime(2026, 12, 1, 15, 0)), NOW)
+    r.fired = True
+    assert "dentist" in api.edit_text(r.id)
+    assert api.save_edit(r.id, "Call the dentist at 16:00") == {"ok": True}
+    r = api._store.get(r.id)
+    assert r.due_at == datetime(2026, 12, 1, 16, 0) and not r.fired
+    api.clear_time(r.id)
+    assert api._store.get(r.id).due_at is None
+
+
+def banner_api(tmp_path, n=2):
+    api = make(tmp_path)
+    items = [api._store.add(Parsed(f"i{k}", due_at=NOW), NOW) for k in range(n)]
+    api._scheduler.current = Banner("timed", list(items))
+    return api, items
+
+
+def test_banner_done_rerenders_without_item(tmp_path):
+    api, items = banner_api(tmp_path)
+    api.banner_action("done", items[0].id)
+    assert api._scheduler.current.items == [items[1]] and api.calls == ["change"]
+    api.banner_action("done", items[1].id)
+    assert api.calls[-1] == "close" and api._scheduler.closed == 1
+
+
+def test_banner_snooze_dismiss_open(tmp_path):
+    api, items = banner_api(tmp_path)
+    api.banner_action("snooze_all_1h")
+    assert all(api._store.get(i.id).snoozed_until == NOW + timedelta(hours=1) for i in items)
+    assert api.calls[-1] == "close" and api._scheduler.closed == 1
+    api.banner_action("snooze_10m")
+    assert api._store.get(items[0].id).snoozed_until == NOW + timedelta(minutes=10)
+    api.banner_action("dismiss")
+    assert api.calls[-1] == "close"
+    api.banner_action("open")
+    assert api.calls[-1] == "open" and api._scheduler.closed == 4
+
+
+def test_banner_resize_hook(tmp_path):
+    api = make(tmp_path)
+    got = []
+    api.on_banner_resize = got.append
+    api.banner_resize(120)
+    assert got == [120]
+
+
+def test_time_only_input_keeps_text(tmp_path):
+    api = make(tmp_path)
+    r = api._store.get(api.add_text("at 3")["id"])
+    assert r.text == "At 3" and r.due_at == datetime(2026, 12, 1, 15, 0)
+    api.save_edit(r.id, "at 4")
+    assert api._store.get(r.id).text == "At 4" and api._store.get(r.id).due_at.hour == 16

@@ -1,0 +1,215 @@
+import logging
+import re
+from datetime import datetime, time, timedelta
+
+from nudge.parser import format_for_edit, parse
+
+log = logging.getLogger(__name__)
+_JUNK = {"thank you", "thanks for watching", "you", "bye"}
+_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+_SNOOZE = {"30m": timedelta(minutes=30), "1h": timedelta(hours=1), "3h": timedelta(hours=3),
+           "10m": timedelta(minutes=10)}
+
+
+def is_junk_transcript(text: str) -> bool:
+    t = re.sub(r"[^\w\s]", "", text).strip().lower()
+    return not t or t in _JUNK
+
+
+def _when(dt: datetime, now: datetime) -> str:
+    hm = dt.strftime("%H:%M")
+    days = (dt.date() - now.date()).days
+    if days == 0:
+        return hm
+    if days == 1:
+        return f"tomorrow {hm}"
+    if 1 < days <= 6:
+        return f"{_DAYS[dt.weekday()]} {hm}"
+    return f"{dt:%b} {dt.day}"
+
+
+def _meta(r, now: datetime) -> str:
+    rec = r.recurrence
+    if rec:
+        label = {"daily": "daily", "weekdays": "weekdays",
+                 "weekly": ", ".join(_DAYS[d] for d in sorted(rec.days)),
+                 "every_n_days": f"every {rec.n} days"}[rec.kind]
+        return f"↻ {label}" + (f" {rec.time}" if rec.time else "")
+    if r.due_at:
+        if r.due_at <= now:
+            mins = int((now - r.due_at).total_seconds() // 60)
+            return f"overdue {mins // 1440}d" if mins >= 1440 else (
+                f"overdue {mins // 60}h" if mins >= 60 else f"overdue {mins}m")
+        return _when(r.due_at, now)
+    age = now - max(r.created_at, r.snoozed_until or datetime.min)
+    return f"{age.days}d ago" if age.days >= 1 else ""
+
+
+def item_view(r, now: datetime) -> dict:
+    return {"id": r.id, "text": r.text, "meta": _meta(r, now),
+            "overdue": bool(r.due_at and r.due_at <= now), "recurring": r.recurrence is not None}
+
+
+def done_view(store, now: datetime) -> dict:
+    out = {"today": [], "week": [], "earlier": []}
+    week_start = datetime.combine(now.date() - timedelta(days=now.weekday()), time.min)
+    for h in sorted(store.history, key=lambda h: h.done_at, reverse=True):
+        d = h.done_at
+        if d.date() == now.date():
+            key, when = "today", d.strftime("%H:%M")
+        elif d >= week_start:
+            key, when = "week", _DAYS[d.weekday()]
+        else:
+            key, when = "earlier", f"{d:%b} {d.day}"
+        out[key].append({"id": h.reminder_id, "text": h.text, "when": when})
+    return out
+
+
+def _hm(s: str) -> time:
+    h, m = s.split(":")
+    return time(int(h), int(m))
+
+
+class Api:
+    def __init__(self, store, scheduler, recorder, transcriber, clock=datetime.now):
+        self._store, self._scheduler = store, scheduler
+        self._recorder, self._transcriber, self._clock = recorder, transcriber, clock
+        self.on_change = lambda: None
+        self.on_banner_action = lambda action: None
+        self.on_banner_resize = lambda height: None
+
+    # ---- internals ----
+    def _commit(self, user_action=False):
+        self._store.save()
+        if user_action:
+            self._scheduler.on_user_action()
+        self.on_change()
+
+    def _close_banner(self, action="close"):
+        self._scheduler.banner_closed()
+        self.on_banner_action(action)
+
+    def _parse(self, text: str, now: datetime):
+        p = parse(text, now)
+        if not p.text.strip():  # time-only input: keep the time, use the input as the title
+            t = text.strip()
+            p.text = t[:1].upper() + t[1:]
+        return p
+
+    def _snooze_until(self, what: str, now: datetime) -> datetime:
+        if what == "tomorrow":
+            return datetime.combine(now.date() + timedelta(days=1), self._store.settings.quiet_end)
+        return now + _SNOOZE[what]
+
+    # ---- reads ----
+    def list(self) -> dict:
+        now, s = self._clock(), self._store
+        st = s.settings
+        return {"open": [item_view(r, now) for r in s.open_items(now)],
+                "later": [{**item_view(r, now), "meta": "until " + _when(r.snoozed_until, now)}
+                          for r in s.later_items(now)],
+                "done": done_view(s, now),
+                "settings": {"quiet_start": st.quiet_start.strftime("%H:%M"),
+                             "quiet_end": st.quiet_end.strftime("%H:%M")}}
+
+    def edit_text(self, id: str) -> str:
+        r = self._store.get(id)
+        return format_for_edit(r, self._clock()) if r else ""
+
+    # ---- adding ----
+    def add_text(self, text: str) -> dict:
+        if not text.strip():
+            return {"ok": False, "error": "Empty reminder"}
+        now = self._clock()
+        r = self._store.add(self._parse(text, now), now)
+        self._commit()
+        return {"ok": True, "id": r.id}
+
+    def start_recording(self) -> dict:
+        try:
+            self._recorder.start()
+        except RuntimeError:
+            return {"ok": False, "error": "No microphone found"}
+        return {"ok": True}
+
+    def stop_recording(self) -> dict:
+        if not self._recorder.recording:
+            return {"ok": False, "error": "Not recording"}
+        try:
+            text = self._transcriber.transcribe(self._recorder.stop())
+        except Exception:
+            log.exception("transcription failed")
+            return {"ok": False, "error": "Transcription failed"}
+        if is_junk_transcript(text):
+            return {"ok": False, "error": "Didn't catch that"}
+        return self.add_text(text)
+
+    # ---- mutations ----
+    def complete(self, id: str) -> None:
+        self._store.complete(id, self._clock())
+        self._commit(True)
+
+    def uncomplete(self, id: str) -> None:
+        self._store.uncomplete(id)
+        self._commit()
+
+    def snooze(self, id: str, what: str) -> None:
+        self._store.snooze(id, self._snooze_until(what, self._clock()))
+        self._commit(True)
+
+    def save_edit(self, id: str, text: str) -> dict:
+        if not text.strip():
+            return {"ok": False, "error": "Empty reminder"}
+        now = self._clock()
+        self._store.edit(id, self._parse(text, now), now)
+        self._commit()
+        return {"ok": True}
+
+    def clear_time(self, id: str) -> None:
+        self._store.clear_time(id)
+        self._commit()
+
+    def delete(self, id: str) -> None:
+        self._store.delete(id)
+        self._commit()
+
+    def set_quiet_hours(self, start: str, end: str) -> dict:
+        try:
+            qs, qe = _hm(start), _hm(end)
+        except (ValueError, AttributeError):
+            return {"ok": False, "error": "Invalid time"}
+        self._store.settings.quiet_start, self._store.settings.quiet_end = qs, qe
+        self._commit()
+        return {"ok": True}
+
+    # ---- banner ----
+    def banner_action(self, action: str, id: str = None) -> None:
+        now, cur = self._clock(), self._scheduler.current
+        if action == "done":
+            self._store.complete(id, now)
+            if cur:
+                cur.items = [r for r in cur.items if r.id != id]  # ponytail: no refill from `more`
+            self._store.save()
+            self._scheduler.on_user_action()
+            if cur and cur.items:
+                self.on_change()
+            else:
+                self.on_change()
+                self._close_banner()
+            return
+        if action in ("snooze_all_1h", "snooze_10m", "snooze_1h"):
+            until = now + (_SNOOZE["10m"] if action == "snooze_10m" else _SNOOZE["1h"])
+            for r in (cur.items if cur else []):
+                self._store.snooze(r.id, until)
+            self._store.save()
+            self._scheduler.on_user_action()
+            self.on_change()
+            self._close_banner()
+        elif action == "dismiss":
+            self._scheduler.on_user_action()
+            self._close_banner()
+        elif action == "open":
+            self._close_banner("open")
+
+    def banner_resize(self, height_px: int) -> None:
+        self.on_banner_resize(height_px)
