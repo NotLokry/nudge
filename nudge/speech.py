@@ -41,26 +41,36 @@ class Recorder:
             except Exception as e:
                 raise RuntimeError("No microphone") from e
             self._chunks = []
+            self._audio = np.zeros(0, dtype="float32")
             self._stream = stream
-            self._timer = threading.Timer(MAX_SECONDS, self.stop)
+            self._timer = threading.Timer(MAX_SECONDS, self._auto_stop)
             self._timer.daemon = True
             self._timer.start()
 
-    def stop(self) -> np.ndarray:
-        # Lock makes the auto-stop timer and a UI stop() safe; the second caller
-        # just gets the stored audio.
+    def _halt(self) -> None:
+        """Close the stream and keep the audio for the next stop(). Caller holds the lock."""
+        if self._stream is None:
+            return
+        self._stream.stop()
+        self._stream.close()
+        self._stream = None
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+        if self._chunks:
+            self._audio = np.concatenate(self._chunks)
+        self._chunks = []
+
+    def _auto_stop(self) -> None:
         with self._lock:
-            if self._stream is not None:
-                self._stream.stop()
-                self._stream.close()
-                self._stream = None
-                if self._timer is not None:
-                    self._timer.cancel()
-                    self._timer = None
-                self._audio = (np.concatenate(self._chunks) if self._chunks
-                               else np.zeros(0, dtype="float32"))
-                self._chunks = []
-            return self._audio
+            self._halt()
+
+    def stop(self) -> np.ndarray:
+        # Each recording is handed out exactly once; later calls return empty audio.
+        with self._lock:
+            self._halt()
+            audio, self._audio = self._audio, np.zeros(0, dtype="float32")
+            return audio
 
 
 def _add_nvidia_dll_dirs() -> None:
