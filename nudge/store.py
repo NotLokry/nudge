@@ -21,7 +21,7 @@ def next_occurrence(rec: Recurrence, after: datetime, day_start: time) -> dateti
     t = _hm(rec.time) if rec.time else day_start
     if rec.kind == "every_n_days":
         cand = datetime.combine(after.date(), t)
-        return cand if cand > after else datetime.combine(after.date() + timedelta(days=rec.n), t)
+        return cand if cand > after else datetime.combine(after.date() + timedelta(days=max(1, rec.n)), t)
     for i in range(8):
         d = after.date() + timedelta(days=i)
         cand = datetime.combine(d, t)
@@ -120,8 +120,12 @@ class Store:
     def _day_start(self) -> time:
         return self.settings.quiet_end
 
-    def _schedule(self, r: Reminder, now: datetime, after: datetime) -> None:
-        occ = next_occurrence(r.recurrence, after, self._day_start)
+    def _schedule(self, r: Reminder, now: datetime, after: datetime, first: bool = False) -> None:
+        rec = r.recurrence
+        if first and rec.kind == "every_n_days" and not rec.time:
+            occ = datetime.combine(now.date(), self._day_start)  # untimed every-N-days: first one is today
+        else:
+            occ = next_occurrence(rec, after, self._day_start)
         r.due_at = occ if r.recurrence.time else None
         r.snoozed_until = datetime.combine(occ.date(), self._day_start) if occ.date() > now.date() else None
         r.fired = False
@@ -139,7 +143,7 @@ class Store:
         with self._lock:
             r = Reminder(id=uuid.uuid4().hex, text=p.text, created_at=now, due_at=p.due_at, recurrence=p.recurrence)
             if r.recurrence:
-                self._schedule(r, now, self._after_for_new(r.recurrence, now))
+                self._schedule(r, now, self._after_for_new(r.recurrence, now), first=True)
             self.reminders.append(r)
             return r
 
@@ -147,6 +151,8 @@ class Store:
         with self._lock:
             r = self._get(id)
             if r is None:
+                return
+            if r.done_at is not None:
                 return
             self.history.append(HistoryEntry(r.id, r.text, now))
             if r.recurrence:
@@ -179,13 +185,13 @@ class Store:
             r.text, r.due_at, r.recurrence = p.text, p.due_at, p.recurrence
             r.snoozed_until, r.fired = None, False
             if r.recurrence:
-                self._schedule(r, now, self._after_for_new(r.recurrence, now))
+                self._schedule(r, now, self._after_for_new(r.recurrence, now), first=True)
 
     def clear_time(self, id: str) -> None:
         with self._lock:
             r = self._get(id)
             if r:
-                r.due_at, r.recurrence, r.fired = None, None, False
+                r.due_at, r.recurrence, r.snoozed_until, r.fired = None, None, None, False
 
     def delete(self, id: str) -> None:
         with self._lock:
@@ -212,5 +218,5 @@ class Store:
                            if r.done_at is None and r.snoozed_until is not None and r.snoozed_until > now),
                           key=lambda r: r.snoozed_until)
 
-    def active_since(self, r: Reminder) -> datetime:
+    def active_since(self, r: Reminder) -> datetime:  # lock-free: pure read of the passed Reminder
         return max(r.created_at, r.snoozed_until or datetime.min)

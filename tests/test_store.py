@@ -84,3 +84,32 @@ def test_open_items_order(tmp_path):
 def test_snooze_resets_fired(tmp_path):
     s = Store(tmp_path/"d.json"); r = s.add(Parsed("A", due_at=NOW), NOW); r.fired = True
     s.snooze(r.id, NOW + timedelta(minutes=10)); assert r.fired is False
+
+
+def test_untimed_every_n_days_first_today_then_n_later(tmp_path):
+    s = Store(tmp_path/"d.json")
+    r = s.add(Parsed("Water plants", recurrence=Recurrence("every_n_days", n=3)), NOW)
+    assert r in s.open_items(NOW)
+    s.complete(r.id, NOW)
+    assert r.snoozed_until == datetime(2026,12,4,8,0)
+
+
+def test_complete_twice_no_duplicate_history(tmp_path):
+    s = Store(tmp_path/"d.json"); r = s.add(Parsed("A"), NOW)
+    s.complete(r.id, NOW); s.complete(r.id, NOW); assert len(s.history) == 1
+
+
+def test_edit_changes_and_resets_fired(tmp_path):
+    s = Store(tmp_path/"d.json"); r = s.add(Parsed("A", due_at=NOW), NOW); r.fired = True
+    due = NOW + timedelta(hours=3)
+    s.edit(r.id, Parsed("B", due_at=due), NOW)
+    assert (r.text, r.due_at, r.fired) == ("B", due, False)
+
+
+def test_clear_time_makes_recurring_plain_and_visible(tmp_path):
+    s = Store(tmp_path/"d.json")
+    r = s.add(Parsed("Call", recurrence=Recurrence("weekly", days=[0])), NOW)
+    assert r.snoozed_until is not None
+    s.clear_time(r.id)
+    assert (r.due_at, r.recurrence, r.snoozed_until, r.fired) == (None, None, None, False)
+    assert s.open_items(NOW) == [r]
