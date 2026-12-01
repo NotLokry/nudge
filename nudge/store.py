@@ -1,0 +1,216 @@
+import json
+import os
+import threading
+import uuid
+from datetime import datetime, time, timedelta
+from pathlib import Path
+
+from nudge.models import HistoryEntry, Parsed, Recurrence, Reminder, Settings
+
+
+def data_path() -> Path:
+    return Path(os.environ["APPDATA"]) / "Nudge" / "data.json"
+
+
+def _hm(s: str) -> time:
+    h, m = s.split(":")
+    return time(int(h), int(m))
+
+
+def next_occurrence(rec: Recurrence, after: datetime, day_start: time) -> datetime:
+    t = _hm(rec.time) if rec.time else day_start
+    if rec.kind == "every_n_days":
+        cand = datetime.combine(after.date(), t)
+        return cand if cand > after else datetime.combine(after.date() + timedelta(days=rec.n), t)
+    for i in range(8):
+        d = after.date() + timedelta(days=i)
+        cand = datetime.combine(d, t)
+        if cand <= after:
+            continue
+        if (rec.kind == "daily" or (rec.kind == "weekdays" and d.weekday() < 5)
+                or (rec.kind == "weekly" and d.weekday() in rec.days)):
+            return cand
+    raise ValueError(f"no occurrence for {rec}")  # e.g. weekly with no days
+
+
+def _dt(s):
+    return datetime.fromisoformat(s) if s else None
+
+
+def _iso(d):
+    return d.isoformat() if d else None
+
+
+def _rec_to(r):
+    return None if r is None else {"kind": r.kind, "days": r.days, "n": r.n, "time": r.time}
+
+
+def _rec_from(d):
+    return None if d is None else Recurrence(d["kind"], list(d.get("days", [])), d.get("n", 1), d.get("time"))
+
+
+class Store:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.bak = self.path.with_name(self.path.name + ".bak")
+        self.reminders: list[Reminder] = []
+        self.history: list[HistoryEntry] = []
+        self.settings = Settings()
+        self.state: dict = {}
+        self._lock = threading.Lock()  # ponytail: global lock, fine for one user
+
+    # ---- persistence ----
+    def _read(self, path: Path):
+        d = json.loads(path.read_text(encoding="utf-8"))
+        reminders = [Reminder(
+            id=r["id"], text=r["text"], created_at=_dt(r["created_at"]), due_at=_dt(r.get("due_at")),
+            recurrence=_rec_from(r.get("recurrence")), snoozed_until=_dt(r.get("snoozed_until")),
+            done_at=_dt(r.get("done_at")), fired=bool(r.get("fired", False))) for r in d["reminders"]]
+        history = [HistoryEntry(h["reminder_id"], h["text"], _dt(h["done_at"])) for h in d["history"]]
+        s = d.get("settings", {})
+        settings = Settings(_hm(s.get("quiet_start", "23:00")), _hm(s.get("quiet_end", "08:00")))
+        state = d.get("state", {})
+        if not isinstance(state, dict):
+            raise ValueError("bad state")
+        return reminders, history, settings, state
+
+    def load(self) -> None:
+        with self._lock:
+            if not self.path.exists():
+                return
+            try:
+                got = self._read(self.path)
+            except Exception:
+                try:
+                    got = self._read(self.bak)
+                except Exception:
+                    got = None
+                # never delete the bad file: move it aside
+                self.path.rename(self.path.with_name(
+                    f"{self.path.name}.corrupt-{datetime.now():%Y%m%d-%H%M%S-%f}"))
+            if got:
+                self.reminders, self.history, self.settings, self.state = got
+
+    def save(self) -> None:
+        with self._lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            data = {
+                "reminders": [{"id": r.id, "text": r.text, "created_at": _iso(r.created_at),
+                               "due_at": _iso(r.due_at), "recurrence": _rec_to(r.recurrence),
+                               "snoozed_until": _iso(r.snoozed_until), "done_at": _iso(r.done_at),
+                               "fired": r.fired} for r in self.reminders],
+                "history": [{"reminder_id": h.reminder_id, "text": h.text, "done_at": _iso(h.done_at)}
+                            for h in self.history],
+                "settings": {"quiet_start": self.settings.quiet_start.strftime("%H:%M"),
+                             "quiet_end": self.settings.quiet_end.strftime("%H:%M")},
+                "state": self.state,
+            }
+            if self.path.exists():
+                try:
+                    self._read(self.path)
+                    self.bak.write_bytes(self.path.read_bytes())
+                except Exception:
+                    pass  # current file is bad: keep the existing .bak
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+            os.replace(tmp, self.path)
+
+    # ---- helpers ----
+    @property
+    def _day_start(self) -> time:
+        return self.settings.quiet_end
+
+    def _schedule(self, r: Reminder, now: datetime, after: datetime) -> None:
+        occ = next_occurrence(r.recurrence, after, self._day_start)
+        r.due_at = occ if r.recurrence.time else None
+        r.snoozed_until = datetime.combine(occ.date(), self._day_start) if occ.date() > now.date() else None
+        r.fired = False
+
+    def _after_for_new(self, rec: Recurrence, now: datetime) -> datetime:
+        if rec.time:
+            return now - timedelta(minutes=1)
+        return datetime.combine(now.date(), time.min) - timedelta(minutes=1)
+
+    def _get(self, id: str) -> Reminder | None:
+        return next((r for r in self.reminders if r.id == id), None)
+
+    # ---- operations ----
+    def add(self, p: Parsed, now: datetime) -> Reminder:
+        with self._lock:
+            r = Reminder(id=uuid.uuid4().hex, text=p.text, created_at=now, due_at=p.due_at, recurrence=p.recurrence)
+            if r.recurrence:
+                self._schedule(r, now, self._after_for_new(r.recurrence, now))
+            self.reminders.append(r)
+            return r
+
+    def complete(self, id: str, now: datetime) -> None:
+        with self._lock:
+            r = self._get(id)
+            if r is None:
+                return
+            self.history.append(HistoryEntry(r.id, r.text, now))
+            if r.recurrence:
+                self._schedule(r, now, now)
+            else:
+                r.done_at = now
+
+    def uncomplete(self, id: str) -> None:
+        with self._lock:
+            for i in range(len(self.history) - 1, -1, -1):
+                if self.history[i].reminder_id == id:
+                    del self.history[i]
+                    break
+            r = self._get(id)
+            if r:
+                r.done_at = None
+
+    def snooze(self, id: str, until: datetime) -> None:
+        with self._lock:
+            r = self._get(id)
+            if r:
+                r.snoozed_until = until
+                r.fired = False
+
+    def edit(self, id: str, p: Parsed, now: datetime) -> None:
+        with self._lock:
+            r = self._get(id)
+            if r is None:
+                return
+            r.text, r.due_at, r.recurrence = p.text, p.due_at, p.recurrence
+            r.snoozed_until, r.fired = None, False
+            if r.recurrence:
+                self._schedule(r, now, self._after_for_new(r.recurrence, now))
+
+    def clear_time(self, id: str) -> None:
+        with self._lock:
+            r = self._get(id)
+            if r:
+                r.due_at, r.recurrence, r.fired = None, None, False
+
+    def delete(self, id: str) -> None:
+        with self._lock:
+            self.reminders = [r for r in self.reminders if r.id != id]
+
+    def get(self, id: str) -> Reminder | None:
+        with self._lock:
+            return self._get(id)
+
+    def open_items(self, now: datetime) -> list[Reminder]:
+        with self._lock:
+            items = [r for r in self.reminders
+                     if r.done_at is None and (r.snoozed_until is None or r.snoozed_until <= now)]
+
+            def key(r):
+                if r.due_at is None:
+                    return (2, r.created_at)
+                return (0 if r.due_at <= now else 1, r.due_at)
+            return sorted(items, key=key)
+
+    def later_items(self, now: datetime) -> list[Reminder]:
+        with self._lock:
+            return sorted((r for r in self.reminders
+                           if r.done_at is None and r.snoozed_until is not None and r.snoozed_until > now),
+                          key=lambda r: r.snoozed_until)
+
+    def active_since(self, r: Reminder) -> datetime:
+        return max(r.created_at, r.snoozed_until or datetime.min)
