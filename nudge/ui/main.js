@@ -251,5 +251,5 @@ function onReady() {
   ready = true;
   refresh();
 }
-window.addEventListener('pywebview.ready', onReady);
-if (window.pywebview && window.pywebview.api && window.pywebview.api.list) onReady();
+window.addEventListener('pywebviewready', onReady);
+document.addEventListener('DOMContentLoaded', () => { if (window.pywebview && window.pywebview.api && Object.keys(window.pywebview.api).length) onReady(); });

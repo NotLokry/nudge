@@ -73,8 +73,10 @@ function action(a, id = null) {
   api().banner_action(a, id);
 }
 
-window.addEventListener('pywebview.ready', () => {
+// pywebview injects the api after this script runs and then fires 'pywebviewready'.
+function onReady() {
   ready = true;
   if (resizePending) resize();
-});
-if (window.pywebview && window.pywebview.api && window.pywebview.api.banner_resize) ready = true;
+}
+window.addEventListener('pywebviewready', onReady);
+document.addEventListener('DOMContentLoaded', () => { if (window.pywebview && window.pywebview.api && Object.keys(window.pywebview.api).length) onReady(); });

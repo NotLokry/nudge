@@ -85,7 +85,7 @@
         banner_resize(h) { window.lastBannerHeight = h; console.log('banner_resize', h); return ok(); },
       },
     };
-    window.dispatchEvent(new Event('pywebview.ready'));
+    window.dispatchEvent(new Event('pywebviewready'));
 
     if (document.body.dataset.page === 'banner') {
       render({ kind: 'nag', title: '3 things still open', items: state.open.slice(0, 3), more: 0 });
