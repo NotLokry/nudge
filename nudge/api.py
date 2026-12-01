@@ -3,6 +3,7 @@ import re
 from datetime import datetime, time, timedelta
 
 from nudge.parser import format_for_edit, parse
+from nudge.schedule import naggable
 
 log = logging.getLogger(__name__)
 _JUNK = {"thank you", "thanks for watching", "you", "bye"}
@@ -39,6 +40,8 @@ def _meta(r, now: datetime) -> str:
     if r.due_at:
         if r.due_at <= now:
             mins = int((now - r.due_at).total_seconds() // 60)
+            if mins < 1:
+                return "now"
             return f"overdue {mins // 1440}d" if mins >= 1440 else (
                 f"overdue {mins // 60}h" if mins >= 60 else f"overdue {mins}m")
         return _when(r.due_at, now)
@@ -86,8 +89,10 @@ class Api:
             self._scheduler.on_user_action()
         self.on_change()
 
-    def _close_banner(self, action="close"):
-        self._scheduler.banner_closed()
+    def _close_banner(self, cur, action="close"):
+        if self._scheduler.current is not None and self._scheduler.current is not cur:
+            return  # a newer banner replaced the one acted on: leave it up
+        self._scheduler.banner_closed(cur)
         self.on_banner_action(action)
 
     def _parse(self, text: str, now: datetime):
@@ -125,7 +130,7 @@ class Api:
             return {"ok": False, "error": "Empty reminder"}
         now = self._clock()
         r = self._store.add(self._parse(text, now), now)
-        self._commit()
+        self._commit(True)  # restart the nag timer: no nag right after adding on a quiet day
         return {"ok": True, "id": r.id}
 
     def start_recording(self) -> dict:
@@ -202,21 +207,23 @@ class Api:
             self._scheduler.on_user_action()
             self.on_change()
             if not (cur and cur.items):
-                self._close_banner()
+                self._close_banner(cur)
             return
         if action in ("snooze_all_1h", "snooze_10m", "snooze_1h"):
             until = now + (_SNOOZE["10m"] if action == "snooze_10m" else _SNOOZE["1h"])
-            for r in (cur.items if cur else []):
+            targets = (naggable(self._store.open_items(now), now) if action == "snooze_all_1h"
+                       else cur.items if cur else [])
+            for r in targets:
                 self._store.snooze(r.id, until)
             self._store.save()
             self._scheduler.on_user_action()
             self.on_change()
-            self._close_banner()
+            self._close_banner(cur)
         elif action == "dismiss":
             self._scheduler.on_user_action()
-            self._close_banner()
+            self._close_banner(cur)
         elif action == "open":
-            self._close_banner("open")
+            self._close_banner(cur, "open")
         else:
             return _BAD
 

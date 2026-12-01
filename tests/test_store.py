@@ -113,3 +113,38 @@ def test_clear_time_makes_recurring_plain_and_visible(tmp_path):
     s.clear_time(r.id)
     assert (r.due_at, r.recurrence, r.snoozed_until, r.fired) == (None, None, None, False)
     assert s.open_items(NOW) == [r]
+
+
+def test_complete_timed_recurring_before_due_skips_to_next(tmp_path):
+    s = Store(tmp_path/"d.json")
+    r = s.add(Parsed("Pills", recurrence=Recurrence("daily", time="09:00")), NOW)  # due Dec 2 09:00
+    s.complete(r.id, datetime(2026,12,2,8,30))
+    assert r.due_at == datetime(2026,12,3,9,0)
+
+
+def test_complete_untimed_daily_after_midnight_hides_until_day_start(tmp_path):
+    s = Store(tmp_path/"d.json"); r = s.add(Parsed("Water", recurrence=Recurrence("daily")), NOW)
+    s.complete(r.id, datetime(2026,12,2,0,30))
+    assert r.snoozed_until == datetime(2026,12,2,8,0)
+
+
+def test_uncomplete_recurring_brings_it_back(tmp_path):
+    s = Store(tmp_path/"d.json")
+    r = s.add(Parsed("Pills", recurrence=Recurrence("daily", time="09:00")), NOW)  # due Dec 2 09:00
+    done = datetime(2026,12,2,9,30)
+    s.complete(r.id, done)
+    assert s.open_items(done) == []
+    s.uncomplete(r.id)
+    assert s.open_items(done) == [r] and r.fired and r.due_at <= done and s.history == []
+
+
+def test_edit_text_only_keeps_fired_and_snooze(tmp_path):
+    s = Store(tmp_path/"d.json")
+    r = s.add(Parsed("A", due_at=NOW - timedelta(hours=1)), NOW); r.fired = True
+    s.edit(r.id, Parsed("B", due_at=NOW - timedelta(hours=1)), NOW)
+    assert (r.text, r.fired) == ("B", True)
+    w = s.add(Parsed("Water", recurrence=Recurrence("daily")), NOW)
+    s.complete(w.id, NOW)
+    hidden = w.snoozed_until
+    s.edit(w.id, Parsed("Water plants", recurrence=Recurrence("daily")), NOW)
+    assert w.text == "Water plants" and w.snoozed_until == hidden

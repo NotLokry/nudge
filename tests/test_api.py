@@ -41,7 +41,7 @@ class FakeScheduler:
     def on_user_action(self):
         self.actions += 1
 
-    def banner_closed(self):
+    def banner_closed(self, banner=None):
         self.closed += 1
 
 
@@ -221,3 +221,24 @@ def test_bad_requests_do_not_raise(tmp_path):
     assert api.snooze(r.id, "2 weeks") == bad
     assert api.add_text(None) == bad and api.save_edit(r.id, 5) == bad
     assert api.banner_action("nope") == bad
+
+
+def test_just_due_reads_now():
+    assert item_view(Reminder("a", "x", NOW, due_at=NOW), NOW)["meta"] == "now"
+    assert item_view(Reminder("a", "x", NOW, due_at=NOW - timedelta(seconds=59)), NOW)["meta"] == "now"
+
+
+def test_closing_old_banner_keeps_newer_one(tmp_path):
+    api, items = banner_api(tmp_path, n=1)
+    newer = Banner("nag", [items[0]])
+    api.on_change = lambda: setattr(api._scheduler, "current", newer)  # tick swapped banners meanwhile
+    api.banner_action("done", items[0].id)
+    assert api._scheduler.current is newer and api._scheduler.closed == 0 and "close" not in api.calls
+
+
+def test_snooze_all_covers_items_beyond_banner(tmp_path):
+    api, items = banner_api(tmp_path)
+    extra = api._store.add(Parsed("extra"), NOW)
+    api._scheduler.current.kind = "nag"
+    api.banner_action("snooze_all_1h")
+    assert all(api._store.get(r.id).snoozed_until == NOW + timedelta(hours=1) for r in items + [extra])

@@ -65,11 +65,15 @@ async function act(fn) {
 
 async function refresh() {
   if (!ready || editing) return;
-  const data = await api().list();
-  const key = JSON.stringify(data);
-  if (editing || key === lastKey) return;
-  lastKey = key;
-  render(data);
+  try {
+    const data = await api().list();
+    const key = JSON.stringify(data);
+    if (editing || key === lastKey) return;
+    lastKey = key;
+    render(data);
+  } catch (err) {
+    console.error('refresh failed', err);
+  }
 }
 
 function render(d) {
@@ -111,7 +115,10 @@ function itemRow(it, flash) {
   tick.type = 'button';
   tick.title = 'Mark done';
   tick.innerHTML = ICONS.check;
-  tick.addEventListener('click', () => act(() => api().complete(it.id)));
+  tick.addEventListener('click', () => {   // disabled while in flight: a double-click logs one Done
+    tick.disabled = true;
+    act(() => api().complete(it.id)).finally(() => { tick.disabled = false; });
+  });
 
   const text = el('span', 'text', it.text);
   text.addEventListener('click', () => startEdit(row, it));
@@ -151,7 +158,10 @@ function doneRow(d) {
   tick.type = 'button';
   tick.title = 'Mark not done';
   tick.innerHTML = ICONS.check;
-  tick.addEventListener('click', () => act(() => api().uncomplete(d.id)));
+  tick.addEventListener('click', () => {
+    tick.disabled = true;
+    act(() => api().uncomplete(d.id)).finally(() => { tick.disabled = false; });
+  });
   row.append(tick, el('span', 'text', d.text), el('span', 'meta', d.when));
   return row;
 }
@@ -191,7 +201,7 @@ async function startEdit(row, it) {
     if (e.key === 'Enter' && !e.isComposing) finish(true);
     else if (e.key === 'Escape') finish(false);
   });
-  input.addEventListener('blur', () => finish(false));
+  input.addEventListener('blur', () => finish(true));   // Alt-Tab keeps the edit; Escape cancels
 }
 
 // ---------- add: typing and recording ----------
@@ -228,8 +238,10 @@ $('#record').addEventListener('click', toggleRecord);
 $('#new').addEventListener('keydown', async (e) => {
   if (e.key !== 'Enter' || e.isComposing || !ready) return;
   const input = e.target;
-  const r = await call(() => api().add_text(input.value));
-  if (r && r.ok) input.value = '';
+  const v = input.value;
+  input.value = '';          // cleared first: a second Enter can't add it again
+  const r = await call(() => api().add_text(v));
+  if (!(r && r.ok)) input.value = v;
   refresh();
 });
 
@@ -250,6 +262,7 @@ function onReady() {
   if (ready) return;
   ready = true;
   refresh();
+  setInterval(refresh, 30000);  // snoozes end and labels age without any user action
 }
 window.addEventListener('pywebviewready', onReady);
 document.addEventListener('DOMContentLoaded', () => { if (window.pywebview && window.pywebview.api && Object.keys(window.pywebview.api).length) onReady(); });

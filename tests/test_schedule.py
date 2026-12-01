@@ -179,3 +179,44 @@ def test_banner_closed_only_if_current(tmp_path):
     assert g.sch.current is not None
     g.sch.banner_closed(g.sch.current)
     assert g.sch.current is None
+
+
+def test_quiet_day_summary_used_up(tmp_path):
+    g = Rig(tmp_path, at(8, 1), summary_done=False)
+    g.run(at(8, 2))
+    assert g.shown == []
+    g.clock[0] = at(14)
+    g.add("x")
+    g.run(at(14, 1))
+    assert "summary" not in [b.kind for b in g.banners]
+
+
+def test_second_timed_banner_keeps_first_item(tmp_path):
+    g = Rig(tmp_path, at(8, 59))
+    a = g.add("a", due=at(9))
+    b = g.add("b", due=at(9, 30))
+    g.run(at(9, 1))
+    assert [r.id for r in g.banners[-1].items] == [a.id]
+    g.run(at(9, 31))
+    assert g.banners[-1].kind == "timed" and {r.id for r in g.banners[-1].items} == {a.id, b.id}
+
+
+def test_future_timed_items_do_not_nag(tmp_path):
+    g = Rig(tmp_path, at(9))
+    fut = g.add("call mom", due=at(9) + timedelta(days=3))
+    g.run(at(12))
+    assert g.shown == []
+    g.add("plain")
+    g.run(at(15))
+    nags = [b for b in g.banners if b.kind == "nag"]
+    assert nags and all(fut.id not in [r.id for r in b.items] for b in nags)
+
+
+def test_summary_day_starts_at_quiet_end(tmp_path):
+    g = Rig(tmp_path, at(23, 50))
+    g.store.settings.quiet_start, g.store.settings.quiet_end = time(1, 0), time(9, 0)
+    g.add("x")
+    g.run(at(0, 50) + timedelta(days=1))
+    assert "summary" not in [b.kind for b in g.banners]
+    g.run(at(9, 1) + timedelta(days=1))
+    assert "summary" in [b.kind for b in g.banners]

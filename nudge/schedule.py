@@ -17,6 +17,11 @@ def in_quiet_hours(now: datetime, start: time, end: time) -> bool:
     return start <= t < end if start < end else (t >= start or t < end)
 
 
+def naggable(items, now: datetime) -> list:
+    """R9: timed items not yet due get their own banner; they don't nag or age the nag interval."""
+    return [r for r in items if not (r.due_at and r.due_at > now)]
+
+
 class Scheduler:
     def __init__(self, store, show_banner: Callable[[Banner], None], is_fullscreen: Callable[[], bool],
                  clock: Callable[[], datetime] = datetime.now, rng: random.Random | None = None):
@@ -46,43 +51,50 @@ class Scheduler:
         banner = None
         with self._lock:
             items = self.store.open_items(now)
+            nag_items = naggable(items, now)
             timed = [r for r in items if r.due_at and r.due_at <= now and not r.fired]
-            today = now.date().isoformat()
+            # the day starts at quiet end, so quiet hours past midnight don't start a new day at 00:00
+            today = (now - timedelta(hours=s.quiet_end.hour, minutes=s.quiet_end.minute)).date().isoformat()
+            summary_due = self.store.state.get("last_summary_date") != today
+            if summary_due:
+                self.store.state["last_summary_date"] = today  # used up even if nothing is open
+            cur = self.current
+            ids = {r.id for r in items}
             if timed:
-                banner = Banner("timed", timed[:5], max(0, len(timed) - 5))
+                tids = {r.id for r in timed}
+                keep = [r for r in cur.items if r.id in ids and r.id not in tids] if cur and cur.kind == "timed" else []
+                allt = timed + keep
+                banner = Banner("timed", allt[:5], max(0, len(allt) - 5))
                 for r in timed:
                     r.fired = True
-                if items and self.store.state.get("last_summary_date") != today:
-                    self.store.state["last_summary_date"] = today  # timed banner covers the summary
                 self.new_timed = True
-                self._reschedule(now, items)
-            elif items and self.store.state.get("last_summary_date") != today:
+                self._reschedule(now, nag_items)
+            elif items and summary_due:
                 banner = Banner("summary", items[:5], max(0, len(items) - 5))
-                self.store.state["last_summary_date"] = today
                 self.new_timed = False
-                self._reschedule(now, items)
-            elif items and now >= self._next_nag_at and now >= self._paused_until:
-                cur = self.current
+                self._reschedule(now, nag_items)
+            elif nag_items and now >= self._next_nag_at and now >= self._paused_until:
                 self.new_timed = False  # merged refresh: Task 8 must not replay the chime
-                ids = {r.id for r in items}
                 first = [r for r in cur.items if r.id in ids and r.due_at and r.due_at <= now] if cur and cur.kind == "timed" else []
                 if first:
                     seen = {r.id for r in first}
-                    merged = first + [r for r in items if r.id not in seen]
+                    merged = first + [r for r in nag_items if r.id not in seen]
                     banner = Banner("timed", merged[:5], max(0, len(merged) - 5))
                 else:
-                    banner = Banner("nag", items[:5], max(0, len(items) - 5))
-                self._reschedule(now, items)
-            if banner is None:
+                    banner = Banner("nag", nag_items[:5], max(0, len(nag_items) - 5))
+                self._reschedule(now, nag_items)
+            if banner is not None:
+                self.current = banner
+            elif not summary_due:
                 return
-            self.current = banner
         self.store.save()
-        self._show(banner)
+        if banner is not None:
+            self._show(banner)
 
     def on_user_action(self) -> None:
         now = self._clock()
         with self._lock:
-            self._reschedule(now, self.store.open_items(now))
+            self._reschedule(now, naggable(self.store.open_items(now), now))
 
     def banner_closed(self, banner: Banner | None = None) -> None:
         with self._lock:

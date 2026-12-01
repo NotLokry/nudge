@@ -49,7 +49,8 @@ def _title(b: Banner, store, now: datetime) -> str:
     today = now.date()
     m = sum(1 for r in store.open_items(now) + store.later_items(now)
             if r.due_at and r.due_at.date() == today)
-    return f"Good morning — {n} open" + (f", {m} timed today" if m else "")
+    hello = "Good morning" if now.hour < 12 else "Today"
+    return f"{hello} — {n} open" + (f", {m} timed today" if m else "")
 
 
 def main() -> None:
@@ -66,6 +67,8 @@ def main() -> None:
     first_run = not path.exists()
     store = Store(path)
     store.load()
+    if first_run:
+        store.save()  # the main window only auto-opens on the very first run
     install_autostart(f'"{Path(sys.executable).with_name("pythonw.exe")}" -m nudge')
     log.info("starting, data=%s", path)
 
@@ -101,12 +104,15 @@ def main() -> None:
                 "items": [item_view(r, now) for r in b.items], "more": b.more}
         banner_win.evaluate_js(f"render({json.dumps(view)})")
 
+    def _raise_banner():
+        place_banner()
+        _user32.ShowWindow(hwnd(), 4)  # SW_SHOWNOACTIVATE
+
     def show_banner(b: Banner):
         if scheduler.new_timed:  # read synchronously: set by tick() right before calling us
             play_timed_sound()
         if not _user32.IsWindowVisible(hwnd()):
-            place_banner()
-            _user32.ShowWindow(hwnd(), 4)  # SW_SHOWNOACTIVATE
+            _raise_banner()
         render(b)
 
     def hide_banner():
@@ -125,7 +131,7 @@ def main() -> None:
     def on_change():
         main_win.evaluate_js("refresh()")
         cur = scheduler.current
-        if not cur or not _user32.IsWindowVisible(hwnd()):
+        if not cur:  # also re-render while hidden for fullscreen, so it comes back current
             return
         now = datetime.now()
         open_ids = {r.id for r in store.open_items(now)}
@@ -162,6 +168,12 @@ def main() -> None:
         _user32.SetWindowLongW(hwnd(), -20, _user32.GetWindowLongW(hwnd(), -20) | 0x80)
         while True:
             try:
+                # a fullscreen app started after the banner appeared: get out of its way, come back after
+                fs, shown = is_fullscreen_anywhere(), _user32.IsWindowVisible(hwnd())
+                if fs and shown:
+                    _user32.ShowWindow(hwnd(), 0)  # SW_HIDE, keeps the rendered content
+                elif not fs and not shown and scheduler.current is not None:
+                    _raise_banner()
                 scheduler.tick()
             except Exception:
                 log.exception("tick failed")

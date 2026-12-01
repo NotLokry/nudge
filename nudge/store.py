@@ -127,7 +127,8 @@ class Store:
         else:
             occ = next_occurrence(rec, after, self._day_start)
         r.due_at = occ if r.recurrence.time else None
-        r.snoozed_until = datetime.combine(occ.date(), self._day_start) if occ.date() > now.date() else None
+        start = datetime.combine(occ.date(), self._day_start)
+        r.snoozed_until = start if start > now else None
         r.fired = False
 
     def _after_for_new(self, rec: Recurrence, now: datetime) -> datetime:
@@ -156,19 +157,26 @@ class Store:
                 return
             self.history.append(HistoryEntry(r.id, r.text, now))
             if r.recurrence:
-                self._schedule(r, now, now)
+                # ticked before it's due: skip the current occurrence, not just past `now`
+                self._schedule(r, now, max(now, r.due_at) if r.due_at else now)
             else:
                 r.done_at = now
 
     def uncomplete(self, id: str) -> None:
         with self._lock:
+            h = None
             for i in range(len(self.history) - 1, -1, -1):
                 if self.history[i].reminder_id == id:
-                    del self.history[i]
+                    h = self.history.pop(i)
                     break
             r = self._get(id)
             if r:
                 r.done_at = None
+                if r.recurrence and h:  # bring it back now instead of at the next occurrence
+                    r.snoozed_until = None
+                    if r.due_at:
+                        r.due_at = min(r.due_at, h.done_at)
+                    r.fired = True
 
     def snooze(self, id: str, until: datetime) -> None:
         with self._lock:
@@ -182,8 +190,12 @@ class Store:
             r = self._get(id)
             if r is None:
                 return
-            r.text, r.due_at, r.recurrence = p.text, p.due_at, p.recurrence
-            r.snoozed_until, r.fired = None, False
+            r.text = p.text
+            # recurring due_at is derived (Parsed.due_at is None), so compare the rule only
+            same = r.recurrence == p.recurrence and (p.recurrence or r.due_at == p.due_at)
+            if same:
+                return  # text-only edit: keep fired/snooze state
+            r.due_at, r.recurrence, r.snoozed_until, r.fired = p.due_at, p.recurrence, None, False
             if r.recurrence:
                 self._schedule(r, now, self._after_for_new(r.recurrence, now), first=True)
 

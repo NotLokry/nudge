@@ -22,7 +22,7 @@ function el(tag, cls, text) {
 function button(label, onClick) {
   const b = el('button', 'btn', label);
   b.type = 'button';
-  b.addEventListener('click', onClick);
+  b.addEventListener('click', () => { b.disabled = true; onClick(); });  // no double Done
   return b;
 }
 
