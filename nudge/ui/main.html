@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nudge</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="main-page">
+  <h1>Nudge</h1>
+
+  <div class="add">
+    <button id="record" class="record" type="button"></button>
+    <input id="new" type="text" placeholder="Type a reminder…" autocomplete="off" aria-label="New reminder">
+  </div>
+  <div id="error" class="error" role="status" aria-live="polite"></div>
+
+  <main class="lists">
+    <section>
+      <h2 class="section-label">Open</h2>
+      <ul id="open" class="items"></ul>
+      <p id="open-empty" class="empty" hidden>Nothing open.</p>
+    </section>
+    <details id="later" hidden>
+      <summary class="section-label">Later <span id="later-count" class="count"></span></summary>
+      <ul id="later-list" class="items"></ul>
+    </details>
+    <details id="done" hidden>
+      <summary class="section-label">Done <span id="done-count" class="count"></span></summary>
+      <div id="done-list"></div>
+    </details>
+  </main>
+
+  <footer class="quiet">
+    <span>Quiet hours</span>
+    <input id="quiet-start" type="time" aria-label="Quiet hours start">
+    <span>–</span>
+    <input id="quiet-end" type="time" aria-label="Quiet hours end">
+  </footer>
+
+  <script src="mock.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>

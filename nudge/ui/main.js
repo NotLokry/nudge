@@ -1,0 +1,255 @@
+'use strict';
+
+const $ = (sel) => document.querySelector(sel);
+const api = () => window.pywebview.api;
+
+const ICONS = {
+  mic: '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>',
+  clock: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  pencil: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>',
+  clear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12M6 6l12 12"/></svg>',
+  x: '<svg viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+};
+const SNOOZE = [['30m', '30 min'], ['1h', '1 hour'], ['3h', '3 hours'], ['tomorrow', 'Tomorrow']];
+
+let ready = false;
+let editing = false;
+let lastKey = '';
+let known = null;          // ids seen on the last render; null until first render (no flash on load)
+let recState = 'idle';     // idle | recording | transcribing
+let errTimer = 0;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+function iconBtn(icon, title, onClick, cls = '') {
+  const b = el('button', 'icon-btn ' + cls);
+  b.type = 'button';
+  b.title = title;
+  b.setAttribute('aria-label', title);
+  b.innerHTML = ICONS[icon];
+  b.addEventListener('click', (e) => { e.stopPropagation(); onClick(); });
+  return b;
+}
+
+function showError(msg) {
+  const e = $('#error');
+  e.textContent = msg;
+  clearTimeout(errTimer);
+  errTimer = setTimeout(() => { e.textContent = ''; }, 4000);
+}
+
+// Runs an api call; shows {ok: false, error} or exceptions as the error line.
+async function call(fn) {
+  try {
+    const r = await fn();
+    if (r && r.ok === false) showError(r.error || 'Something went wrong');
+    return r;
+  } catch (err) {
+    showError(String((err && err.message) || err));
+    return null;
+  }
+}
+
+async function act(fn) {
+  await call(fn);
+  await refresh();
+}
+
+// ---------- rendering ----------
+
+async function refresh() {
+  if (!ready || editing) return;
+  const data = await api().list();
+  const key = JSON.stringify(data);
+  if (editing || key === lastKey) return;
+  lastKey = key;
+  render(data);
+}
+
+function render(d) {
+  const ids = new Set([...d.open, ...d.later].map((i) => i.id));
+  const fresh = known ? new Set([...ids].filter((id) => !known.has(id))) : new Set();
+  known = ids;
+
+  $('#open').replaceChildren(...d.open.map((it) => itemRow(it, fresh.has(it.id))));
+  $('#open-empty').hidden = d.open.length > 0;
+
+  $('#later-list').replaceChildren(...d.later.map((it) => itemRow(it, fresh.has(it.id))));
+  $('#later-count').textContent = d.later.length;
+  $('#later').hidden = !d.later.length;
+
+  const groups = [['Today', d.done.today], ['This week', d.done.week], ['Earlier', d.done.earlier]];
+  const doneList = $('#done-list');
+  doneList.replaceChildren();
+  let n = 0;
+  for (const [label, items] of groups) {
+    if (!items.length) continue;
+    n += items.length;
+    const ul = el('ul', 'items');
+    ul.append(...items.map(doneRow));
+    doneList.append(el('div', 'group-label', label), ul);
+  }
+  $('#done-count').textContent = n;
+  $('#done').hidden = !n;
+
+  for (const [sel, v] of [['#quiet-start', d.settings.quiet_start], ['#quiet-end', d.settings.quiet_end]]) {
+    const input = $(sel);
+    if (document.activeElement !== input) input.value = v;
+  }
+}
+
+function itemRow(it, flash) {
+  const row = el('li', 'item' + (flash ? ' flash' : ''));
+
+  const tick = el('button', 'tick');
+  tick.type = 'button';
+  tick.title = 'Mark done';
+  tick.innerHTML = ICONS.check;
+  tick.addEventListener('click', () => act(() => api().complete(it.id)));
+
+  const text = el('span', 'text', it.text);
+  text.addEventListener('click', () => startEdit(row, it));
+
+  const meta = el('span', 'meta' + (it.overdue ? ' overdue' : ''), it.meta);
+
+  const menu = el('div', 'menu');
+  for (const [what, label] of SNOOZE) {
+    const b = el('button', null, label);
+    b.type = 'button';
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeMenus();
+      act(() => api().snooze(it.id, what));
+    });
+    menu.append(b);
+  }
+
+  const actions = el('div', 'actions');
+  actions.append(iconBtn('clock', 'Snooze', () => {
+    const wasOpen = row.classList.contains('menu-open');
+    closeMenus();
+    row.classList.toggle('menu-open', !wasOpen);
+  }), menu, iconBtn('pencil', 'Edit', () => startEdit(row, it)));
+  if (it.meta && !it.meta.endsWith('ago')) {
+    actions.append(iconBtn('clear', 'Clear time', () => act(() => api().clear_time(it.id))));
+  }
+  actions.append(iconBtn('x', 'Delete', () => act(() => api().delete(it.id)), 'danger'));
+
+  row.append(tick, text, meta, actions);
+  return row;
+}
+
+function doneRow(d) {
+  const row = el('li', 'item done-item');
+  const tick = el('button', 'tick checked');
+  tick.type = 'button';
+  tick.title = 'Mark not done';
+  tick.innerHTML = ICONS.check;
+  tick.addEventListener('click', () => act(() => api().uncomplete(d.id)));
+  row.append(tick, el('span', 'text', d.text), el('span', 'meta', d.when));
+  return row;
+}
+
+function closeMenus() {
+  document.querySelectorAll('.item.menu-open').forEach((r) => r.classList.remove('menu-open'));
+}
+
+// ---------- inline edit ----------
+
+async function startEdit(row, it) {
+  if (editing) return;
+  editing = true;            // also holds off refresh() while the input is open
+  closeMenus();
+  let value = it.text;
+  try { value = await api().edit_text(it.id); } catch (_) { /* fall back to display text */ }
+
+  const input = el('input', 'edit');
+  input.value = value;
+  input.setAttribute('aria-label', 'Edit reminder');
+  row.querySelector('.text').replaceWith(input);
+  row.classList.add('editing');
+  input.focus();
+  input.setSelectionRange(value.length, value.length);
+
+  let finished = false;
+  const finish = async (save) => {
+    if (finished) return;
+    finished = true;
+    const text = input.value.trim();
+    if (save && text) await call(() => api().save_edit(it.id, text));
+    editing = false;
+    lastKey = '';            // force a re-render so the row drops the input
+    refresh();
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) finish(true);
+    else if (e.key === 'Escape') finish(false);
+  });
+  input.addEventListener('blur', () => finish(false));
+}
+
+// ---------- add: typing and recording ----------
+
+function setRec(state) {
+  recState = state;
+  const b = $('#record');
+  b.className = 'record ' + state;
+  b.disabled = state === 'transcribing';
+  if (state === 'transcribing') b.innerHTML = '<span class="spinner"></span>Transcribing…';
+  else b.innerHTML = ICONS.mic + (state === 'recording' ? 'Stop' : 'Record');
+  b.title = state === 'recording' ? 'Stop and save' : '';
+}
+
+async function toggleRecord() {
+  if (!ready || recState === 'transcribing') return;
+  if (recState === 'idle') {
+    const r = await call(() => api().start_recording());
+    if (r && r.ok) setRec('recording');
+  } else {
+    setRec('transcribing');
+    await call(() => api().stop_recording());
+    setRec('idle');
+    refresh();
+  }
+}
+
+function startRecording() {
+  if (recState === 'idle') toggleRecord();
+}
+
+$('#record').addEventListener('click', toggleRecord);
+
+$('#new').addEventListener('keydown', async (e) => {
+  if (e.key !== 'Enter' || e.isComposing || !ready) return;
+  const input = e.target;
+  const r = await call(() => api().add_text(input.value));
+  if (r && r.ok) input.value = '';
+  refresh();
+});
+
+for (const sel of ['#quiet-start', '#quiet-end']) {
+  $(sel).addEventListener('change', () => {
+    const start = $('#quiet-start').value;
+    const end = $('#quiet-end').value;
+    if (start && end) act(() => api().set_quiet_hours(start, end));
+  });
+}
+
+document.addEventListener('click', closeMenus);
+
+setRec('idle');
+
+// pywebview injects window.pywebview asynchronously and fires this once the api is usable.
+function onReady() {
+  if (ready) return;
+  ready = true;
+  refresh();
+}
+window.addEventListener('pywebview.ready', onReady);
+if (window.pywebview && window.pywebview.api && window.pywebview.api.list) onReady();
