@@ -28,12 +28,19 @@ _user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_MONITORINFO
 _user32.GetMonitorInfoW.restype = wintypes.BOOL
 _user32.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, wintypes.LPVOID, wintypes.UINT]
 _user32.SystemParametersInfoW.restype = wintypes.BOOL
+_user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+_user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+_user32.IsZoomed.argtypes = [wintypes.HWND]
+_user32.IsZoomed.restype = wintypes.BOOL
+_user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+_user32.GetSystemMetrics.restype = ctypes.c_int
 _shell32.SHQueryUserNotificationState.argtypes = [ctypes.POINTER(ctypes.c_int)]
 _shell32.SHQueryUserNotificationState.restype = ctypes.c_long
 
 
-def covers_monitor(win, mon, class_name: str) -> bool:
-    return (class_name not in _SHELL_CLASSES
+def covers_monitor(win, mon, class_name: str, has_caption: bool = False) -> bool:
+    # a captioned/maximized window is not fullscreen (it just fills a taskbar-less monitor)
+    return (class_name not in _SHELL_CLASSES and not has_caption
             and win[0] <= mon[0] and win[1] <= mon[1]
             and win[2] >= mon[2] and win[3] >= mon[3])
 
@@ -58,8 +65,10 @@ def is_fullscreen_anywhere() -> bool:
         if not hmon or not _user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
             return False
         m = mi.rcMonitor
+        ws_caption = 0x00C00000
+        has_caption = bool(_user32.IsZoomed(fg)) or             (_user32.GetWindowLongPtrW(fg, -16) & ws_caption) == ws_caption  # GWL_STYLE
         return covers_monitor((r.left, r.top, r.right, r.bottom),
-                              (m.left, m.top, m.right, m.bottom), buf.value)
+                              (m.left, m.top, m.right, m.bottom), buf.value, has_caption)
     except Exception:
         return False
 
@@ -107,5 +116,6 @@ def play_timed_sound() -> None:
 
 def primary_work_area() -> tuple[int, int, int, int]:
     r = wintypes.RECT()
-    _user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0)  # SPI_GETWORKAREA
+    if not _user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0):  # SPI_GETWORKAREA
+        return (0, 0, _user32.GetSystemMetrics(0), _user32.GetSystemMetrics(1))
     return (r.left, r.top, r.right, r.bottom)

@@ -33,3 +33,8 @@ def test_live_calls_dont_crash():
     assert isinstance(is_fullscreen_anywhere(), bool)
     l, t, r, b = primary_work_area()
     assert r > l and b > t
+
+
+def test_maximized_captioned_window_is_not_fullscreen():
+    mon = (1920, 0, 3520, 900)
+    assert not covers_monitor((1912, -8, 3528, 908), mon, "Chrome_WidgetWin_1", has_caption=True)
