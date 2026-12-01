@@ -34,6 +34,20 @@ NOW = datetime(2026, 12, 1, 10, 0)  # a Tuesday
     ("buy Friday's newspaper", "Buy Friday's newspaper", None),
     ("buy milk", "Buy milk", None),
     ("call at 33", "Call at 33", None),
+    ("call at 3 o'clock", "Call", datetime(2026,12,1,15,0)),
+    ("call 3 o'clock", "Call", datetime(2026,12,1,15,0)),
+    ("call at 3.30", "Call", datetime(2026,12,1,15,30)),
+    ("call at noon", "Call", datetime(2026,12,1,12,0)),
+    ("lunch noon", "Lunch", datetime(2026,12,1,12,0)),
+    ("call at midnight", "Call", datetime(2026,12,2,0,0)),
+    ("in 5 min stretch", "Stretch", datetime(2026,12,1,10,5)),
+    ("in 5 mins stretch", "Stretch", datetime(2026,12,1,10,5)),
+    ("in 2 hrs stretch", "Stretch", datetime(2026,12,1,12,0)),
+    ("in 1 hr stretch", "Stretch", datetime(2026,12,1,11,0)),
+    ("call tomorrow at 3", "Call", datetime(2026,12,2,15,0)),
+    ("Call AT 3PM", "Call", datetime(2026,12,1,15,0)),
+    ("call today at 07:00", "Call", datetime(2026,12,1,7,0)),
+    ("buy 3.50 apples", "Buy 3.50 apples", None),
 ])
 def test_parse_times(text, exp_text, exp_due):
     p = parse(text, NOW)
@@ -61,6 +75,7 @@ def test_parse_empty_never_raises():
 
 @pytest.mark.parametrize("due,rec", [
     (datetime(2026,12,1,15,0), None),
+    (datetime(2026,12,1,7,0), None),  # overdue today stays today
     (datetime(2026,12,2,7,0), None),
     (datetime(2026,12,4,17,0), None),
     (datetime(2026,12,20,11,0), None),

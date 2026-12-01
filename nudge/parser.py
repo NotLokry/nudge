@@ -14,9 +14,11 @@ PARTS = "morning|afternoon|evening"
 
 _I = re.I
 PREFIX = re.compile(r"^(?:remind me to|remind me|remember to|don['’]t forget to)\s+", _I)
-TIME = re.compile(r"\b(at\s+)?(\d{1,2})(?::(\d{2}))?(?:\s*([ap])\.?m\.?)?(?![\w:])", _I)
+TIME = re.compile(
+    r"\b(at\s+)?(?:(noon|midnight)|(\d{1,2})(?:([:.])(\d{2}))?"
+    r"(?:\s*(?:([ap])\.?m\.?|(o['’]clock)))?)(?![\w:])", _I)
 ISO = re.compile(r"\bon\s+(\d{4})-(\d{2})-(\d{2})\b", _I)
-IN = re.compile(rf"\bin\s+(?:half an hour|(an?|\d+|{NUMW})\s+(minutes?|hours?|days?))\b", _I)
+IN = re.compile(rf"\bin\s+(?:half an hour|(an?|\d+|{NUMW})\s+(minutes?|mins?|hours?|hrs?|days?))\b", _I)
 TOM = re.compile(rf"\b(tomorrow|today)\b(?:\s+({PARTS})\b)?", _I)
 THIS = re.compile(rf"\bthis\s+({PARTS})\b", _I)
 TONIGHT = re.compile(r"\btonight\b", _I)
@@ -45,8 +47,13 @@ def _clean(t):
 def _find_time(t):
     """First valid clock time in t -> (match, (h, m)); needs 'at', am/pm or a colon."""
     for m in TIME.finditer(t):
-        at, hs, ms, mer = m.groups()
-        if not (at or ms or mer):
+        at, word, hs, sep, ms, mer, oc = m.groups()
+        if word:
+            return m, (12 if word.lower() == "noon" else 0, 0)
+        # bare "3" or "3.30" is not a time; "3:30" is
+        if not (at or mer or oc or sep == ":"):
+            continue
+        if sep == "." and not (at or mer):
             continue
         h, mi = int(hs), int(ms or 0)
         if mi > 59:
@@ -90,7 +97,7 @@ def _parse(text, now):
             delta = timedelta(minutes=30)
         else:
             q = 1 if m[1].lower() in ("a", "an") else int(m[1]) if m[1].isdigit() else NUMS[m[1].lower()]
-            delta = timedelta(**{m[2].lower().rstrip("s") + "s": q})
+            delta = timedelta(**{{"m": "minutes", "h": "hours", "d": "days"}[m[2][0].lower()]: q})
         due = (now + delta).replace(second=0, microsecond=0)
         return Parsed(_clean(t2), due)
 
@@ -143,7 +150,7 @@ def format_for_edit(r: Reminder, now: datetime) -> str:
         n = (r.due_at.date() - now.date()).days
         hm = r.due_at.strftime("%H:%M")
         if n == 0:
-            s = f"at {hm}"
+            s = f"today at {hm}"
         elif n == 1:
             s = f"tomorrow at {hm}"
         elif 2 <= n <= 6:
