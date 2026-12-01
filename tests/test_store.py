@@ -20,6 +20,12 @@ def test_round_trip(tmp_path):
     assert t.reminders[1].recurrence == Recurrence("daily", time="09:00")
 
 
+def test_bom_file_loads(tmp_path):
+    p = tmp_path / "d.json"; s = Store(p); s.add(Parsed("A"), NOW); s.save()
+    p.write_bytes(b"\xef\xbb\xbf" + p.read_bytes())
+    t = Store(p); t.load(); assert [r.text for r in t.reminders] == ["A"]
+
+
 def test_missing_file_is_empty(tmp_path):
     s = Store(tmp_path/"d.json"); s.load(); assert s.reminders == []
 

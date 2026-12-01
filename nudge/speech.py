@@ -97,10 +97,16 @@ class Transcriber:
         segments, _ = model.transcribe(audio, language="en", vad_filter=vad)
         return " ".join(s.text.strip() for s in segments).strip()
 
-    def _load_cpu(self):
+    def _new_model(self, **kw):
         from faster_whisper import WhisperModel
 
-        self._model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
+        try:  # cached model: stay offline (no update check against huggingface on every launch)
+            return WhisperModel(self.model_size, local_files_only=True, **kw)
+        except Exception:
+            return WhisperModel(self.model_size, **kw)  # first run: one-time download
+
+    def _load_cpu(self):
+        self._model = self._new_model(device="cpu", compute_type="int8")
         self.device = "cpu"
 
     def warm_up(self) -> None:
@@ -108,10 +114,8 @@ class Transcriber:
             if self._model is not None:
                 return
             _add_nvidia_dll_dirs()
-            from faster_whisper import WhisperModel
-
             try:
-                model = WhisperModel(self.model_size, device="cuda", compute_type="float16")
+                model = self._new_model(device="cuda", compute_type="float16")
                 # Construction can succeed while inference fails (missing DLLs). Probe with
                 # vad_filter=False so the encoder really runs (VAD would drop pure silence).
                 self._run(model, np.zeros(SAMPLE_RATE, dtype="float32"), vad=False)

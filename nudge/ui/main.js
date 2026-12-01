@@ -262,7 +262,8 @@ function onReady() {
   if (ready) return;
   ready = true;
   refresh();
-  setInterval(refresh, 30000);  // snoozes end and labels age without any user action
+  // snoozes end and labels age without any user action; skip while a snooze menu is open
+  setInterval(() => { if (!document.querySelector('.item.menu-open')) refresh(); }, 30000);
 }
 window.addEventListener('pywebviewready', onReady);
 document.addEventListener('DOMContentLoaded', () => { if (window.pywebview && window.pywebview.api && Object.keys(window.pywebview.api).length) onReady(); });

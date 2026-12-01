@@ -61,7 +61,7 @@ class Store:
 
     # ---- persistence ----
     def _read(self, path: Path):
-        d = json.loads(path.read_text(encoding="utf-8"))
+        d = json.loads(path.read_text(encoding="utf-8-sig"))  # tolerate a BOM from hand edits
         reminders = [Reminder(
             id=r["id"], text=r["text"], created_at=_dt(r["created_at"]), due_at=_dt(r.get("due_at")),
             recurrence=_rec_from(r.get("recurrence")), snoozed_until=_dt(r.get("snoozed_until")),
