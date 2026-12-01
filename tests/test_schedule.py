@@ -92,11 +92,12 @@ def test_fullscreen_holds_then_one_banner(tmp_path):
 
 
 def test_overnight_missed_timed_one_banner(tmp_path):
-    g = Rig(tmp_path, at(1), summary_done=True)
+    g = Rig(tmp_path, at(1), summary_done=False)
     for h in (2, 3, 4):
         g.add(f"t{h}", due=at(h))
     g.clock[0] = at(10)
     g.sch.tick()
+    g.run(at(10, 5))
     assert len(g.shown) == 1 and g.banners[0].kind == "timed" and len(g.banners[0].items) == 3
 
 
@@ -156,3 +157,25 @@ def test_more_count_and_user_action(tmp_path):
     assert len(g.banners[0].items) == 5 and g.banners[0].more == 2
     g.sch.on_user_action()
     assert g.sch._next_nag_at > at(9, 1)
+
+
+def test_merge_without_open_timed_is_plain_nag(tmp_path):
+    g = Rig(tmp_path, at(9))
+    t = g.add("timed", due=at(9, 1))
+    g.add("plain")
+    g.run(at(9, 2))
+    assert g.sch.new_timed
+    g.store.complete(t.id, at(9, 2))
+    g.run(at(11))
+    assert g.banners[-1].kind == "nag" and not g.sch.new_timed
+
+
+def test_banner_closed_only_if_current(tmp_path):
+    g = Rig(tmp_path, at(9))
+    g.add("x", due=at(9, 1))
+    g.run(at(9, 2))
+    from nudge.models import Banner
+    g.sch.banner_closed(Banner("nag", []))
+    assert g.sch.current is not None
+    g.sch.banner_closed(g.sch.current)
+    assert g.sch.current is None

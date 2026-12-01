@@ -24,21 +24,18 @@ class Scheduler:
         self._rng = rng or random.Random()
         self._lock = threading.RLock()
         self.current: Banner | None = None
+        self.new_timed = False  # True when the banner just shown holds newly fired timed items (play chime)
         self._paused_until = datetime.min
         self._next_nag_at = datetime.min
         self._reschedule(self._clock(), [])  # no nag at startup: summary covers it
 
-    def _reschedule(self, now: datetime, open_items) -> None:
+    def _reschedule(self, now: datetime, open_items) -> None:  # also records last_nag_at
         age = 0.0
         if open_items:
             oldest = min(self.store.active_since(r) for r in open_items)
             age = max(0.0, (now - oldest).total_seconds() / 3600)
         lo, hi = nag_range(age)
         self._next_nag_at = now + timedelta(minutes=self._rng.uniform(lo, hi))
-        return now
-
-    def _next(self, now, open_items) -> None:
-        self._reschedule(now, open_items)
         self.store.state["last_nag_at"] = now.isoformat()
 
     def tick(self) -> None:
@@ -55,22 +52,27 @@ class Scheduler:
                 banner = Banner("timed", timed[:5], max(0, len(timed) - 5))
                 for r in timed:
                     r.fired = True
-                self._next(now, items)
+                if items and self.store.state.get("last_summary_date") != today:
+                    self.store.state["last_summary_date"] = today  # timed banner covers the summary
+                self.new_timed = True
+                self._reschedule(now, items)
             elif items and self.store.state.get("last_summary_date") != today:
                 banner = Banner("summary", items[:5], max(0, len(items) - 5))
                 self.store.state["last_summary_date"] = today
-                self._next(now, items)
+                self.new_timed = False
+                self._reschedule(now, items)
             elif items and now >= self._next_nag_at and now >= self._paused_until:
                 cur = self.current
-                if cur and cur.kind == "timed":
-                    ids = {r.id for r in items}
-                    first = [r for r in cur.items if r.id in ids]
+                self.new_timed = False  # merged refresh: Task 8 must not replay the chime
+                ids = {r.id for r in items}
+                first = [r for r in cur.items if r.id in ids and r.due_at and r.due_at <= now] if cur and cur.kind == "timed" else []
+                if first:
                     seen = {r.id for r in first}
                     merged = first + [r for r in items if r.id not in seen]
                     banner = Banner("timed", merged[:5], max(0, len(merged) - 5))
                 else:
                     banner = Banner("nag", items[:5], max(0, len(items) - 5))
-                self._next(now, items)
+                self._reschedule(now, items)
             if banner is None:
                 return
             self.current = banner
@@ -80,11 +82,12 @@ class Scheduler:
     def on_user_action(self) -> None:
         now = self._clock()
         with self._lock:
-            self._next(now, self.store.open_items(now))
+            self._reschedule(now, self.store.open_items(now))
 
-    def banner_closed(self) -> None:
+    def banner_closed(self, banner: Banner | None = None) -> None:
         with self._lock:
-            self.current = None
+            if banner is None or banner is self.current:
+                self.current = None
 
     def pause_nags(self, until: datetime) -> None:
         with self._lock:
