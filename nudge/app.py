@@ -32,6 +32,18 @@ for _f in ("GetDpiForWindow", "IsWindowVisible"):
 _user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 _user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
 _user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.LONG]
+_dwm = ctypes.WinDLL("dwmapi")
+_dwm.DwmSetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+
+
+def _style_window(h: int, **colors) -> None:
+    """Windows 11 look: dark frame, rounded corners, optional caption/border COLORREF (0x00BBGGRR).
+    Older Windows just ignores the attributes (the call returns an error HRESULT, no exception)."""
+    for attr, value in ((20, 1), (33, 2),  # DWMWA_USE_IMMERSIVE_DARK_MODE, CORNER_PREFERENCE=round
+                        (35, colors.get("caption")), (34, colors.get("border"))):
+        if value is not None:
+            v = wintypes.DWORD(value)
+            _dwm.DwmSetWindowAttribute(h, attr, ctypes.byref(v), ctypes.sizeof(v))
 
 
 def _icon_image() -> Image.Image:
@@ -148,11 +160,12 @@ def main() -> None:
 
     main_win = webview.create_window(
         "Nudge", str(UI / "main.html"), js_api=api, width=400, height=600,
-        hidden=not first_run, background_color="#1A1D26")
+        hidden=not first_run, background_color="#191B24")
     banner_win = webview.create_window(
         "Nudge banner", str(UI / "banner.html"), js_api=api, width=BANNER_W, height=120,
         frameless=True, on_top=True, focus=False, hidden=True, easy_drag=False,
-        background_color="#232734")
+        background_color="#23252F")
+    main_win.events.loaded += lambda: _style_window(main_win.native.Handle.ToInt32(), caption=0x241B19)
     quitting = False
 
     def on_closing():
@@ -166,6 +179,7 @@ def main() -> None:
         banner_win.events.loaded.wait()
         # no taskbar button / Alt-Tab entry for the banner (WS_EX_TOOLWINDOW)
         _user32.SetWindowLongW(hwnd(), -20, _user32.GetWindowLongW(hwnd(), -20) | 0x80)
+        _style_window(hwnd(), border=0x4A3D3A)  # rounded corners + subtle hairline border
         while True:
             try:
                 # a fullscreen app started after the banner appeared: get out of its way, come back after

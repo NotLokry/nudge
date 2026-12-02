@@ -10,6 +10,7 @@ const ICONS = {
   clear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12M6 6l12 12"/></svg>',
   x: '<svg viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>',
   check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  stop: '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2.5" class="solid"/></svg>',
 };
 const SNOOZE = [['30m', '30 min'], ['1h', '1 hour'], ['3h', '3 hours'], ['tomorrow', 'Tomorrow']];
 
@@ -83,6 +84,7 @@ function render(d) {
 
   $('#open').replaceChildren(...d.open.map((it) => itemRow(it, fresh.has(it.id))));
   $('#open-empty').hidden = d.open.length > 0;
+  $('#open-count').textContent = d.open.length || '';
 
   $('#later-list').replaceChildren(...d.later.map((it) => itemRow(it, fresh.has(it.id))));
   $('#later-count').textContent = d.later.length;
@@ -95,7 +97,7 @@ function render(d) {
   for (const [label, items] of groups) {
     if (!items.length) continue;
     n += items.length;
-    const ul = el('ul', 'items');
+    const ul = el('ul', 'items group');
     ul.append(...items.map(doneRow));
     doneList.append(el('div', 'group-label', label), ul);
   }
@@ -111,7 +113,7 @@ function render(d) {
 function itemRow(it, flash) {
   const row = el('li', 'item' + (flash ? ' flash' : ''));
 
-  const tick = el('button', 'tick');
+  const tick = el('button', 'tick' + (it.overdue ? ' due' : ''));
   tick.type = 'button';
   tick.title = 'Mark done';
   tick.innerHTML = ICONS.check;
@@ -148,8 +150,16 @@ function itemRow(it, flash) {
   }
   actions.append(iconBtn('x', 'Delete', () => act(() => api().delete(it.id)), 'danger'));
 
-  row.append(tick, text, meta, actions);
+  row.append(tick, body(text, meta), actions);
   return row;
+}
+
+// Apple-style row body: title with the time/repeat as a smaller line underneath.
+function body(text, meta) {
+  const b = el('div', 'body');
+  b.append(text);
+  if (meta.textContent) b.append(meta);
+  return b;
 }
 
 function doneRow(d) {
@@ -162,7 +172,7 @@ function doneRow(d) {
     tick.disabled = true;
     act(() => api().uncomplete(d.id)).finally(() => { tick.disabled = false; });
   });
-  row.append(tick, el('span', 'text', d.text), el('span', 'meta', d.when));
+  row.append(tick, body(el('span', 'text', d.text), el('span', 'meta', d.when)));
   return row;
 }
 
@@ -211,9 +221,10 @@ function setRec(state) {
   const b = $('#record');
   b.className = 'record ' + state;
   b.disabled = state === 'transcribing';
-  if (state === 'transcribing') b.innerHTML = '<span class="spinner"></span>Transcribing…';
-  else b.innerHTML = ICONS.mic + (state === 'recording' ? 'Stop' : 'Record');
-  b.title = state === 'recording' ? 'Stop and save' : '';
+  b.innerHTML = state === 'transcribing' ? '<span class="spinner"></span>'
+    : state === 'recording' ? ICONS.stop : ICONS.mic;
+  b.title = { idle: 'Record a reminder', recording: 'Stop and save', transcribing: 'Transcribing…' }[state];
+  b.setAttribute('aria-label', b.title);
 }
 
 async function toggleRecord() {

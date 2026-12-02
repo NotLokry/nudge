@@ -19,8 +19,11 @@ function el(tag, cls, text) {
   return e;
 }
 
-function button(label, onClick) {
-  const b = el('button', 'btn', label);
+const BELL = '<svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4"/></svg>';
+const CHECK = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+
+function button(label, onClick, cls = 'btn') {
+  const b = el('button', cls, label);
   b.type = 'button';
   b.addEventListener('click', () => { b.disabled = true; onClick(); });  // no double Done
   return b;
@@ -32,21 +35,30 @@ function render(b) {
   const animate = !current;
   current = b;
 
-  const rows = el('ul', 'items');
+  const icon = el('div', 'app-icon');
+  icon.innerHTML = BELL;
+  const titles = el('div', 'b-titles');
+  titles.append(el('div', 'b-app', 'Nudge'), el('div', 'b-sub', b.title));
+  const head = el('div', 'b-head');
+  head.append(icon, titles);
+
+  const rows = el('ul', 'items group');
   for (const it of b.items.slice(0, 5)) {
     const row = el('li', 'item');
-    row.append(
-      el('span', 'text', it.text),
-      el('span', 'meta' + (it.overdue ? ' overdue' : ''), it.meta),
-      button('Done', () => action('done', it.id)),
-    );
+    const tick = button('', () => action('done', it.id), 'tick' + (it.overdue ? ' due' : ''));
+    tick.innerHTML = CHECK;
+    tick.title = 'Mark done';
+    tick.setAttribute('aria-label', 'Mark done');
+    row.append(tick, el('span', 'text', it.text), el('span', 'meta' + (it.overdue ? ' overdue' : ''), it.meta));
     rows.append(row);
   }
 
   const footer = el('div', 'banner-footer');
-  for (const [a, label] of FOOTER[b.kind] || FOOTER.nag) footer.append(button(label, () => action(a)));
+  const acts = FOOTER[b.kind] || FOOTER.nag;
+  acts.forEach(([a, label], i) => footer.append(
+    button(label, () => action(a), i === acts.length - 1 ? 'btn primary' : 'btn')));
 
-  root.replaceChildren(el('div', 'banner-title', b.title), rows);
+  root.replaceChildren(head, rows);
   if (b.more > 0) root.append(el('p', 'more', `and ${b.more} more`));
   root.append(footer);
 
