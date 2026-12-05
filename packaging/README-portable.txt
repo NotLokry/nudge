@@ -22,3 +22,13 @@ Which download?
 
 Windows may say "Windows protected your PC" the first time, because the app isn't signed.
 Click "More info" > "Run anyway".
+
+Updates
+  Nudge checks GitHub once a day and offers an "Update" button when a new version is out
+  (turn this off in Settings). Your data folder is kept.
+
+Help, terms and privacy
+  Full guide:      https://github.com/NotLokry/nudge
+  Problems:        Settings > General > Report a problem
+  License (MIT), Terms of Use, Privacy Policy and third-party notices are in this folder.
+  Nudge is a convenience tool: don't rely on it alone for anything critical.

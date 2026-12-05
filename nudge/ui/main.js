@@ -137,6 +137,45 @@ function render(d) {
   $('#done').hidden = !n;
 
   applyLook(d.look);
+  renderUpdate(d.update);
+  if (d.welcome && !welcomeOffered) {
+    welcomeOffered = true;
+    showWelcome();
+  }
+}
+
+let welcomeOffered = false;
+
+// "Nudge X is available" bar; while downloading it polls for progress.
+function renderUpdate(u) {
+  const box = $('#update');
+  box.hidden = !u;
+  if (!u) return;
+  if (u.status === 'available') {
+    const go = el('button', 'inline-btn', u.can_install ? 'Update' : 'Download');
+    go.type = 'button';
+    go.addEventListener('click', async () => {
+      go.disabled = true;
+      await call(() => api().install_update());
+      pollUpdate();
+    });
+    const later = el('button', 'inline-btn quiet', 'Later');
+    later.type = 'button';
+    later.addEventListener('click', () => act(() => api().skip_update()));
+    box.replaceChildren(`Nudge ${u.version} is available.`, ' ', go, ' ', later);
+  } else if (u.status === 'downloading') {
+    box.replaceChildren(el('span', 'spinner'), ` Downloading Nudge ${u.version}… ${u.progress}%`);
+  } else if (u.status === 'ready') {
+    box.replaceChildren(el('span', 'spinner'), ' Installing — Nudge will restart in a moment.');
+  }
+}
+
+async function pollUpdate() {
+  let u;
+  try { u = await api().update_status(); } catch (_) { return; }
+  if (u.status === 'error') return showError(u.error);
+  renderUpdate(u);
+  if (u.status === 'downloading' || u.status === 'ready') setTimeout(pollUpdate, 1000);
 }
 
 // Theme and accent come from Settings; shared with settings.js.

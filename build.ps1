@@ -13,6 +13,7 @@ foreach ($variant in 'gpu', 'cpu') {
     & $py -m PyInstaller Nudge.spec --noconfirm --clean --distpath $out --workpath "build\work\$variant"
     if ($LASTEXITCODE) { throw "PyInstaller failed ($variant)" }
     Copy-Item packaging\README-portable.txt "$out\Nudge\README.txt"
+    Copy-Item LICENSE, TERMS.md, PRIVACY.md, THIRD_PARTY_NOTICES.md "$out\Nudge\"
     $zip = "dist\Nudge-$version-windows-$variant"
     # Python's zipfile handles >2 GB (ZIP64); Compress-Archive in Windows PowerShell does not
     & $py -c "import shutil, sys; shutil.make_archive(sys.argv[1], 'zip', sys.argv[2], 'Nudge')" $zip $out

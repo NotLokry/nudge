@@ -305,3 +305,13 @@ def test_speech_status_and_about(tmp_path):
     assert api.speech_status()["status"] == "ready"  # transcribers without status count as ready
     a = api.about()
     assert a["version"] and a["data_dir"] == str(tmp_path)
+
+
+def test_skip_update_and_welcome_flag(tmp_path):
+    api = make(tmp_path)
+    api._updater.status, api._updater.version = "available", "9.0.0"
+    d = api.list()
+    assert d["update"]["version"] == "9.0.0" and d["welcome"] is True
+    api.skip_update()
+    assert api.list()["update"] is None
+    assert api.set_setting("welcome_done", True)["ok"] and api.list()["welcome"] is False

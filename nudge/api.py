@@ -1,13 +1,17 @@
 import logging
+import os
+import platform
 import re
 import threading
+import urllib.parse
 import webbrowser
 from datetime import datetime, time, timedelta
 
 from nudge.parser import format_for_edit, parse
 from nudge.schedule import naggable
 from nudge.store import set_setting, settings_to, streak
-from nudge import __version__
+from nudge import REPO, __version__
+from nudge.update import Updater, frozen, variant
 from nudge.winsys import (list_sounds, mic_blocked, monitors, open_folder, open_mic_settings, play_sound,
                           windows_accent, windows_light_theme)
 
@@ -106,8 +110,27 @@ def done_view(store, now: datetime) -> dict:
     return out
 
 
+def issue_url(log_path) -> str:
+    """A pre-filled GitHub issue: version, Windows version, build and the last log lines, with the
+    user's home folder replaced by %USERPROFILE%. The user sees and edits it before submitting."""
+    try:
+        lines = [l for l in open(log_path, encoding="utf-8", errors="replace").read().splitlines()
+                 if "httpx" not in l][-25:]
+    except OSError:
+        lines = ["(no log found)"]
+    home = os.path.expanduser("~")
+    logtxt = "\n".join(lines).replace(home, "%USERPROFILE%")[-3500:]  # keeps the URL under browser limits
+    body = (f"**What happened?**\n\n\n**What did you expect?**\n\n\n"
+            f"**Steps to reproduce**\n1. \n\n---\n"
+            f"Nudge {__version__} ({'portable ' + variant() if frozen() else 'from source'}) · "
+            f"{platform.platform()}\n\n<details><summary>Recent log</summary>\n\n```\n{logtxt}\n```\n</details>\n")
+    return f"https://github.com/{REPO}/issues/new?" + urllib.parse.urlencode(
+        {"title": "Problem: ", "body": body, "labels": "bug"})
+
+
 class Api:
-    def __init__(self, store, scheduler, recorder, transcriber, clock=datetime.now):
+    def __init__(self, store, scheduler, recorder, transcriber, clock=datetime.now, updater=None):
+        self._updater = updater or Updater()
         self._store, self._scheduler = store, scheduler
         self._recorder, self._transcriber, self._clock = recorder, transcriber, clock
         self.on_change = lambda: None
@@ -149,7 +172,10 @@ class Api:
                 "later": [{**item_view(r, now), "meta": "until " + _when(r.snoozed_until, now)}
                           for r in s.later_items(now)],
                 "done": done_view(s, now),
-                "look": self.look()}
+                "look": self.look(),
+                "update": (u if (u := self.update_status())["status"] in ("available", "downloading", "ready")
+                           and not u["skipped"] else None),
+                "welcome": not st.welcome_done}
 
     def look(self) -> dict:
         """What both windows need to theme themselves; "auto" and "system" are resolved here."""
@@ -236,7 +262,45 @@ class Api:
         threading.Thread(target=warm, daemon=True).start()
 
     def about(self) -> dict:
-        return {"version": __version__, "data_dir": str(self._store.path.parent)}
+        return {"version": __version__, "data_dir": str(self._store.path.parent), "repo": REPO}
+
+    # ---- updates, problem reports, documents ----
+    def update_status(self) -> dict:
+        u = self._updater.view()
+        u["skipped"] = self._store.state.get("skipped_version") == u["version"]
+        return u
+
+    def check_update(self) -> dict:
+        self._store.state["last_update_check"] = self._clock().isoformat()
+        self._store.save()
+        return self._updater.check()
+
+    def install_update(self) -> dict:
+        u = self._updater
+        if u.status != "available":
+            return _BAD
+        if not u.view()["can_install"]:  # running from source: show the release page instead
+            webbrowser.open(u.page)
+            return {"ok": True, "opened": True}
+        threading.Thread(target=u.download_and_install, args=(lambda: self.on_window("quit"),),
+                         daemon=True).start()
+        return {"ok": True}
+
+    def skip_update(self) -> None:
+        self._store.state["skipped_version"] = self._updater.version
+        self._store.save()
+
+    def report_problem(self) -> None:
+        webbrowser.open(issue_url(self._store.path.parent / "nudge.log"))
+
+    def open_doc(self, which: str) -> dict:
+        page = {"terms": "TERMS.md", "privacy": "PRIVACY.md", "guide": "README.md#how-to-use",
+                "releases": "releases"}.get(which)
+        if not page:
+            return _BAD
+        base = f"https://github.com/{REPO}"
+        webbrowser.open(f"{base}/{page}" if page == "releases" else f"{base}/blob/main/{page}")
+        return {"ok": True}
 
     def open_data_folder(self) -> None:
         open_folder(self._store.path.parent)

@@ -306,6 +306,8 @@ def main() -> None:
             main_win.minimize()
         elif action == "hide":
             main_win.hide()
+        elif action == "quit":  # the updater's helper restarts Nudge once this process is gone
+            quit_app(icon)
 
     def on_settings(key):
         try:  # the setting is already saved; applying it to the windows must never undo that
@@ -371,6 +373,10 @@ def main() -> None:
             try:
                 if api.look()["theme"] != applied_theme[0]:  # "Match Windows" and Windows switched
                     style_frames()
+                last = store.state.get("last_update_check")
+                if store.settings.check_updates and "NUDGE_DATA" not in os.environ and (
+                        not last or datetime.now() - datetime.fromisoformat(last) > timedelta(days=1)):
+                    threading.Thread(target=lambda: (api.check_update(), on_change()), daemon=True).start()
                 # a fullscreen app started after the banner appeared: get out of its way, come back after
                 fs = not store.settings.over_fullscreen and is_fullscreen_anywhere()
                 shown = on_screen[0]

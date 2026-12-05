@@ -38,6 +38,12 @@ const SCHEMA = [
   ]],
   ['General', [
     ['autostart', 'toggle', 'Start with Windows'],
+    ['check_updates', 'toggle', 'Check for updates automatically', null,
+      'Once a day Nudge asks GitHub whether a newer version exists. Nothing about you or your reminders is sent.'],
+    ['update', 'update', 'Updates'],
+    ['intro', 'button', 'Intro guide', ['Show', () => showWelcome()]],
+    ['report', 'button', 'Report a problem', ['Report', () => api().report_problem()],
+      'Opens a ready-filled GitHub issue (version, Windows version, recent log). You can read and edit it before sending.'],
   ]],
 ];
 
@@ -169,6 +175,34 @@ function control(key, kind, options) {
       return b;
     }
     case 'position': return positionPicker();
+    case 'button': {
+      const b = el('button', 'btn', options[0]);
+      b.type = 'button';
+      b.addEventListener('click', options[1]);
+      return b;
+    }
+    case 'update': {
+      const box = el('div', 'pair');
+      const u = opts.update || {};
+      const label = { available: `Version ${u.version} is available`, none: 'You’re up to date',
+        error: u.error, downloading: `Downloading… ${u.progress}%` }[u.status] || `Version ${u.current || ''}`;
+      const state = el('span', 'unit', label);
+      const b = el('button', u.status === 'available' ? 'btn primary' : 'btn',
+        u.status === 'available' ? (u.can_install ? 'Update' : 'Download') : 'Check now');
+      b.type = 'button';
+      b.addEventListener('click', async () => {
+        b.disabled = true;
+        state.textContent = 'Checking…';
+        if (u.status === 'available') {
+          await api().install_update();
+          pollUpdate();
+        }
+        opts.update = await api().check_update();
+        renderSettings();
+      });
+      box.append(state, b);
+      return box;
+    }
     case 'opacity': return slider('opacity', 20, 100, 5);
     case 'toggle': return toggle(key);
     case 'segment': return segment(key, options);
@@ -250,7 +284,14 @@ function renderSettings() {
     const path = el('span', 'path', opts.about.data_dir);
     path.title = opts.about.data_dir;
     about.append(el('span', null, `Nudge ${opts.about.version} · Data:`), path, open);
-    root.append(about);
+    const legal = el('div', 'about legal');
+    for (const [label, doc] of [['Terms of Use', 'terms'], ['Privacy Policy', 'privacy'], ['User guide', 'guide']]) {
+      const a = el('button', 'textlink', label);
+      a.type = 'button';
+      a.addEventListener('click', () => api().open_doc(doc));
+      legal.append(a);
+    }
+    root.append(about, legal);
   }
   root.scrollTop = scroll;
 }
@@ -259,6 +300,7 @@ async function openSettings() {
   try {
     opts = await api().get_settings();
     opts.about = await api().about();
+    opts.update = await api().update_status();
   } catch (err) {
     showError(String((err && err.message) || err));
     return;

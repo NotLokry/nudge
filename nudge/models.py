@@ -65,6 +65,8 @@ class Settings:
     window_style: str = "solid"        # solid | clear (see-through) | frosted (blurred glass)
     opacity: int = 85                  # % of the background tint kept for clear/frosted; text stays solid
     autostart: bool = True
+    check_updates: bool = True         # once a day, asks GitHub whether a newer release exists
+    welcome_done: bool = False         # the first-start intro guide was seen
 
 
 @dataclass

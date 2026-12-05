@@ -23,6 +23,8 @@
         earlier: [],
       },
       look: { theme: 'dark', accent: '#F26B3A', size: 'regular' },
+      update: { status: 'available', version: '1.1.0', current: '1.0.0', can_install: true },
+      welcome: true,
     };
     const values = {
       quiet_start: '23:00', quiet_end: '08:00', quiet_weekends: false, over_fullscreen: false,
@@ -94,6 +96,12 @@
         retry_speech: () => ok(),
         open_mic_settings: () => ok(),
         about: () => Promise.resolve({ version: '1.0.0', data_dir: 'C:\\Users\\you\\Downloads\\Nudge\\data' }),
+        update_status: () => Promise.resolve(window.mockUpdate || { status: 'none', version: '1.0.0', current: '1.0.0', can_install: true }),
+        check_update: () => Promise.resolve({ status: 'none', version: '1.0.0', current: '1.0.0', can_install: true }),
+        install_update: () => ok(),
+        skip_update: () => { window.mockUpdate = null; state.update = null; return ok(); },
+        report_problem: () => { console.log('report'); return ok(); },
+        open_doc: (d) => { console.log('doc', d); return ok(); },
         open_data_folder: () => ok(),
         get_settings: () => Promise.resolve({
           values: { ...values },
