@@ -21,7 +21,13 @@
         week: [{ id: 'x2', text: 'Book train tickets', when: 'Mon' }],
         earlier: [],
       },
-      settings: { quiet_start: '23:00', quiet_end: '08:00' },
+      look: { theme: 'dark', accent: '#F26B3A', size: 'regular' },
+    };
+    const values = {
+      quiet_start: '23:00', quiet_end: '08:00', quiet_weekends: false, over_fullscreen: false,
+      screen: 'primary', position: 'top-center', auto_hide: 0, banner_size: 'regular', banner_items: 5,
+      nag_min: 20, nag_max: 60, escalation: true, summary: true, sound_when: 'timed',
+      sound: 'Windows Notify System Generic.wav', volume: 80, theme: 'dark', accent: '#F26B3A', autostart: true,
     };
     const ok = (extra) => Promise.resolve({ ok: true, ...extra });
     const find = (id) => state.open.find((i) => i.id === id) || state.later.find((i) => i.id === id);
@@ -80,7 +86,21 @@
           return ok();
         },
         delete(id) { drop(id); return ok(); },
-        set_quiet_hours(start, end) { Object.assign(state.settings, { quiet_start: start, quiet_end: end }); return ok(); },
+        get_settings: () => Promise.resolve({
+          values: { ...values },
+          screens: [{ value: 'primary', label: 'Main screen' }, { value: 'mouse', label: 'Screen with the mouse' },
+                    { value: '\\\\.\\DISPLAY2', label: 'Screen 2 · 1920×1080 · main' }],
+          sounds: ['Alarm01.wav', 'chimes.wav', 'Windows Notify System Generic.wav'],
+          look: { ...state.look },
+        }),
+        set_setting(key, value) {
+          values[key] = value;
+          if (values.nag_max < values.nag_min + 5) values.nag_max = values.nag_min + 5;
+          state.look = { theme: values.theme === 'auto' ? 'dark' : values.theme, accent: values.accent, size: values.banner_size };
+          setTimeout(() => window.refresh && refresh(), 0);
+          return ok({ values: { ...values } });
+        },
+        preview_sound: (name) => { console.log('preview', name); return ok(); },
         banner_action(action, id) { console.log('banner_action', action, id); return ok(); },
         banner_resize(h) { window.lastBannerHeight = h; console.log('banner_resize', h); return ok(); },
       },

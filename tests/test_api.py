@@ -123,7 +123,7 @@ def test_list_shapes_and_done_groups(tmp_path):
     assert [(x["text"], x["when"]) for x in d["done"]["today"]] == [("t2", "09:55"), ("t", "09:00")]
     assert [(x["text"], x["when"]) for x in d["done"]["week"]] == [("w", "Mon")]
     assert [(x["text"], x["when"]) for x in d["done"]["earlier"]] == [("e", "Nov 20")]
-    assert d["settings"] == {"quiet_start": "23:00", "quiet_end": "08:00"}
+    assert d["look"] == {"theme": "dark", "accent": "#F26B3A", "size": "regular"}
 
 
 def test_mutations_and_snooze(tmp_path):
@@ -143,12 +143,29 @@ def test_mutations_and_snooze(tmp_path):
     assert api._scheduler.actions == 3 and "change" in api.calls and s.path.exists()
 
 
-def test_set_quiet_hours(tmp_path):
+def test_set_setting(tmp_path):
     api = make(tmp_path)
-    assert api.set_quiet_hours("22:30", "07:15")["ok"]
+    seen = []
+    api.on_settings = seen.append
+    assert api.set_setting("quiet_start", "22:30")["ok"]
     assert api._store.settings.quiet_start == time(22, 30)
-    assert not api.set_quiet_hours("25:00", "x")["ok"]
-    assert api._store.settings.quiet_end == time(7, 15)
+    assert not api.set_setting("quiet_end", "25:00")["ok"]
+    assert not api.set_setting("position", "middle")["ok"]
+    assert not api.set_setting("accent", "red")["ok"]
+    assert not api.set_setting("nope", 1)["ok"]
+    r = api.set_setting("nag_min", 50.0)  # JS numbers arrive as floats
+    assert r["ok"] and r["values"]["nag_min"] == 50 and r["values"]["nag_max"] == 60
+    assert api.set_setting("nag_min", 70)["values"]["nag_max"] == 75  # range kept usable
+    assert api.set_setting("theme", "light")["ok"] and api.list()["look"]["theme"] == "light"
+    assert seen == ["quiet_start", "nag_min", "nag_min", "theme"]
+    assert "change" in api.calls and api._store.path.exists()
+
+
+def test_get_settings_shape(tmp_path):
+    g = make(tmp_path).get_settings()
+    assert g["values"]["position"] == "top-center" and g["values"]["quiet_end"] == "08:00"
+    assert [s["value"] for s in g["screens"]][:2] == ["primary", "mouse"]
+    assert isinstance(g["sounds"], list) and g["look"]["accent"] == "#F26B3A"
 
 
 def test_edit_round_trip_via_api(tmp_path):

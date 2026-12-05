@@ -1,7 +1,9 @@
 import json
 import os
+import re
 import threading
 import uuid
+from dataclasses import fields
 from datetime import datetime, time, timedelta
 from pathlib import Path
 
@@ -49,6 +51,60 @@ def _rec_from(d):
     return None if d is None else Recurrence(d["kind"], list(d.get("days", [])), d.get("n", 1), d.get("time"))
 
 
+# Allowed values per setting; a callable validates free-form values. Booleans are checked by type.
+_CHOICES = {
+    "position": {"top-center", "top-right", "bottom-right"},
+    "auto_hide": {0, 10, 30, 60},
+    "banner_size": {"regular", "compact"},
+    "banner_items": {3, 5, 8},
+    "sound_when": {"off", "timed", "all"},
+    "theme": {"dark", "light", "auto"},
+    "nag_min": lambda v: isinstance(v, int) and 10 <= v <= 240,
+    "nag_max": lambda v: isinstance(v, int) and 15 <= v <= 480,
+    "volume": lambda v: isinstance(v, int) and 0 <= v <= 100,
+    "accent": lambda v: isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v) is not None,
+    "screen": lambda v: isinstance(v, str) and 0 < len(v) < 64,
+    "sound": lambda v: isinstance(v, str) and re.fullmatch(r"[\w .()-]+\.wav", v) is not None,
+}
+_TIMES = {"quiet_start", "quiet_end"}
+
+
+def set_setting(s: Settings, key: str, value) -> bool:
+    """Validates and applies one setting; False (and no change) if the key or value is invalid."""
+    if key not in {f.name for f in fields(Settings)}:
+        return False
+    if key in _TIMES:
+        try:
+            value = _hm(value)
+        except (ValueError, AttributeError):
+            return False
+    elif isinstance(getattr(s, key), bool):
+        if not isinstance(value, bool):
+            return False
+    else:
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)  # JS numbers arrive as floats
+        rule = _CHOICES[key]
+        if not (rule(value) if callable(rule) else value in rule):
+            return False
+    setattr(s, key, value)
+    if s.nag_max < s.nag_min + 5:  # keep a usable random range whichever end was moved
+        s.nag_max = s.nag_min + 5
+    return True
+
+
+def settings_to(s: Settings) -> dict:
+    return {f.name: (getattr(s, f.name).strftime("%H:%M") if f.name in _TIMES else getattr(s, f.name))
+            for f in fields(Settings)}
+
+
+def settings_from(d: dict) -> Settings:
+    s = Settings()
+    for k, v in d.items():
+        set_setting(s, k, v)  # unknown or invalid values keep their defaults
+    return s
+
+
 class Store:
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -67,8 +123,7 @@ class Store:
             recurrence=_rec_from(r.get("recurrence")), snoozed_until=_dt(r.get("snoozed_until")),
             done_at=_dt(r.get("done_at")), fired=bool(r.get("fired", False))) for r in d["reminders"]]
         history = [HistoryEntry(h["reminder_id"], h["text"], _dt(h["done_at"])) for h in d["history"]]
-        s = d.get("settings", {})
-        settings = Settings(_hm(s.get("quiet_start", "23:00")), _hm(s.get("quiet_end", "08:00")))
+        settings = settings_from(d.get("settings", {}))
         state = d.get("state", {})
         if not isinstance(state, dict):
             raise ValueError("bad state")
@@ -101,8 +156,7 @@ class Store:
                                "fired": r.fired} for r in self.reminders],
                 "history": [{"reminder_id": h.reminder_id, "text": h.text, "done_at": _iso(h.done_at)}
                             for h in self.history],
-                "settings": {"quiet_start": self.settings.quiet_start.strftime("%H:%M"),
-                             "quiet_end": self.settings.quiet_end.strftime("%H:%M")},
+                "settings": settings_to(self.settings),
                 "state": self.state,
             }
             if self.path.exists():

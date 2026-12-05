@@ -104,10 +104,14 @@ function render(d) {
   $('#done-count').textContent = n;
   $('#done').hidden = !n;
 
-  for (const [sel, v] of [['#quiet-start', d.settings.quiet_start], ['#quiet-end', d.settings.quiet_end]]) {
-    const input = $(sel);
-    if (document.activeElement !== input) input.value = v;
-  }
+  applyLook(d.look);
+}
+
+// Theme and accent come from Settings; shared with settings.js.
+function applyLook(look) {
+  if (!look) return;
+  document.documentElement.dataset.theme = look.theme;
+  document.documentElement.style.setProperty('--accent', look.accent);
 }
 
 function itemRow(it, flash) {
@@ -255,14 +259,6 @@ $('#new').addEventListener('keydown', async (e) => {
   if (!(r && r.ok)) input.value = v;
   refresh();
 });
-
-for (const sel of ['#quiet-start', '#quiet-end']) {
-  $(sel).addEventListener('change', () => {
-    const start = $('#quiet-start').value;
-    const end = $('#quiet-end').value;
-    if (start && end) act(() => api().set_quiet_hours(start, end));
-  });
-}
 
 document.addEventListener('click', closeMenus);
 

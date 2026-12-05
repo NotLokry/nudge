@@ -19,12 +19,15 @@ from nudge.models import Banner
 from nudge.schedule import Scheduler
 from nudge.speech import Recorder, Transcriber
 from nudge.store import Store, data_path
-from nudge.winsys import (install_autostart, is_fullscreen_anywhere, play_timed_sound,
-                          primary_work_area, start_instance_server)
+from nudge.winsys import (install_autostart, is_fullscreen_anywhere, play_sound, remove_autostart,
+                          start_instance_server, work_area_for)
 
 log = logging.getLogger("nudge")
 UI = Path(__file__).with_name("ui")
-BANNER_W, BANNER_TOP = 460, 12  # CSS px
+BANNER_W = {"regular": 460, "compact": 380}  # CSS px
+MARGIN = 12  # CSS px from the screen edge
+# per theme: (dark title bar?, caption COLORREF, banner border COLORREF) — COLORREF is 0x00BBGGRR
+FRAME = {"dark": (1, 0x241B19, 0x4A3D3A), "light": (0, 0xF7F2F2, 0xDCD8D8)}
 _user32 = ctypes.WinDLL("user32")  # private instance: pywebview uses windll.user32 untyped
 _user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
 for _f in ("GetDpiForWindow", "IsWindowVisible"):
@@ -36,10 +39,10 @@ _dwm = ctypes.WinDLL("dwmapi")
 _dwm.DwmSetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
 
 
-def _style_window(h: int, **colors) -> None:
-    """Windows 11 look: dark frame, rounded corners, optional caption/border COLORREF (0x00BBGGRR).
+def _style_window(h: int, dark: int = 1, **colors) -> None:
+    """Windows 11 look: dark/light frame, rounded corners, optional caption/border COLORREF (0x00BBGGRR).
     Older Windows just ignores the attributes (the call returns an error HRESULT, no exception)."""
-    for attr, value in ((20, 1), (33, 2),  # DWMWA_USE_IMMERSIVE_DARK_MODE, CORNER_PREFERENCE=round
+    for attr, value in ((20, dark), (33, 2),  # DWMWA_USE_IMMERSIVE_DARK_MODE, CORNER_PREFERENCE=round
                         (35, colors.get("caption")), (34, colors.get("border"))):
         if value is not None:
             v = wintypes.DWORD(value)
@@ -73,7 +76,8 @@ def main() -> None:
     if sys.stderr is None:  # pythonw: libraries that print (tqdm, warnings) would crash
         sys.stdout = sys.stderr = open(os.devnull, "w")
 
-    if not start_instance_server(on_open=lambda: main_win.show()):
+    port = int(os.environ.get("NUDGE_PORT", 47821))  # NUDGE_PORT: test runs beside the real app
+    if not start_instance_server(on_open=lambda: main_win.show(), port=port):
         return
     path = Path(os.environ.get("NUDGE_DATA") or data_path())  # NUDGE_DATA: test override
     first_run = not path.exists()
@@ -81,7 +85,14 @@ def main() -> None:
     store.load()
     if first_run:
         store.save()  # the main window only auto-opens on the very first run
-    install_autostart(f'"{Path(sys.executable).with_name("pythonw.exe")}" -m nudge')
+    autostart_cmd = f'"{Path(sys.executable).with_name("pythonw.exe")}" -m nudge'
+
+    def apply_autostart():
+        try:
+            install_autostart(autostart_cmd) if store.settings.autostart else remove_autostart()
+        except OSError:
+            log.exception("autostart")
+    apply_autostart()
     log.info("starting, data=%s", path)
 
     recorder, transcriber = Recorder(), Transcriber()
@@ -98,34 +109,54 @@ def main() -> None:
     # (pywebview calls SetProcessDPIAware), so the work area is physical px and CSS px
     # scale by the window DPI.
     banner_h = [120]
+    banner_area = [None]  # work area picked when the banner appears ("mouse" screen doesn't jump mid-show)
+    hide_gen = [0]
 
     def hwnd() -> int:
         return banner_win.native.Handle.ToInt32()
 
     def place_banner():
-        h = hwnd()
+        h, st = hwnd(), store.settings
         s = _user32.GetDpiForWindow(h) / 96
-        l, t, r, _ = primary_work_area()
-        w = round(BANNER_W * s)
-        _user32.SetWindowPos(h, -1, l + (r - l - w) // 2, t + round(BANNER_TOP * s),  # HWND_TOPMOST
-                             w, round(banner_h[0] * s), 0x0010)  # SWP_NOACTIVATE
+        l, t, r, b = banner_area[0] or work_area_for(st.screen)
+        w, ht, m = round(BANNER_W[st.banner_size] * s), round(banner_h[0] * s), round(MARGIN * s)
+        x = l + (r - l - w) // 2 if st.position == "top-center" else r - w - m
+        y = b - ht - m if st.position == "bottom-right" else t + m
+        _user32.SetWindowPos(h, -1, x, y, w, ht, 0x0010)  # HWND_TOPMOST, SWP_NOACTIVATE
 
     def render(b: Banner):
         now = datetime.now()
-        view = {"kind": b.kind, "title": _title(b, store, now),
+        view = {"kind": b.kind, "title": _title(b, store, now), "look": api.look(),
                 "items": [item_view(r, now) for r in b.items], "more": b.more}
         banner_win.evaluate_js(f"render({json.dumps(view)})")
 
     def _raise_banner():
+        banner_area[0] = work_area_for(store.settings.screen)
         place_banner()
         _user32.ShowWindow(hwnd(), 4)  # SW_SHOWNOACTIVATE
 
+    def arm_auto_hide(b: Banner):
+        hide_gen[0] += 1
+        gen, secs = hide_gen[0], store.settings.auto_hide
+        if not secs:
+            return
+
+        def fire():
+            if hide_gen[0] == gen and scheduler.current is b:  # still the same, untouched banner
+                scheduler.banner_closed(b)
+                hide_banner()
+        threading.Timer(secs, fire).start()
+
     def show_banner(b: Banner):
-        if scheduler.new_timed:  # read synchronously: set by tick() right before calling us
-            play_timed_sound()
-        if not _user32.IsWindowVisible(hwnd()):
+        st, fresh = store.settings, not _user32.IsWindowVisible(hwnd())
+        # new_timed is read synchronously: tick() sets it right before calling us
+        if st.sound_when == "all" and (fresh or scheduler.new_timed) or \
+                st.sound_when == "timed" and scheduler.new_timed:
+            play_sound(st.sound, st.volume)
+        if fresh:
             _raise_banner()
         render(b)
+        arm_auto_hide(b)
 
     def hide_banner():
         _user32.ShowWindow(hwnd(), 0)  # SW_HIDE
@@ -154,18 +185,41 @@ def main() -> None:
             scheduler.banner_closed(cur)
             hide_banner()
 
+    applied_theme = [None]
+
+    def style_frames():
+        theme = api.look()["theme"]
+        dark, caption, border = FRAME[theme]
+        if main_win.native:  # created by the GUI thread; restyled again by its loaded event
+            _style_window(main_win.native.Handle.ToInt32(), dark, caption=caption)
+        if banner_win.native:
+            _style_window(hwnd(), dark, border=border)
+        applied_theme[0] = theme
+
+    def on_settings(key):
+        if key == "autostart":
+            apply_autostart()
+        if key == "theme":
+            style_frames()
+        if key in ("screen", "position", "banner_size") and _user32.IsWindowVisible(hwnd()):
+            banner_area[0] = work_area_for(store.settings.screen)
+            place_banner()
+        if key == "auto_hide" and scheduler.current is not None:
+            arm_auto_hide(scheduler.current)
+
     scheduler = Scheduler(store, show_banner, is_fullscreen_anywhere)
     api = Api(store, scheduler, recorder, transcriber)
     api.on_change, api.on_banner_action, api.on_banner_resize = on_change, on_banner_action, on_banner_resize
+    api.on_settings = on_settings
 
     main_win = webview.create_window(
         "Nudge", str(UI / "main.html"), js_api=api, width=400, height=600,
         hidden=not first_run, background_color="#191B24")
     banner_win = webview.create_window(
-        "Nudge banner", str(UI / "banner.html"), js_api=api, width=BANNER_W, height=120,
+        "Nudge banner", str(UI / "banner.html"), js_api=api, width=BANNER_W["regular"], height=120,
         frameless=True, on_top=True, focus=False, hidden=True, easy_drag=False,
         background_color="#23252F")
-    main_win.events.loaded += lambda: _style_window(main_win.native.Handle.ToInt32(), caption=0x241B19)
+    main_win.events.loaded += style_frames
     quitting = False
 
     def on_closing():
@@ -176,12 +230,14 @@ def main() -> None:
     main_win.events.closing += on_closing
 
     def tick_loop():
-        banner_win.events.loaded.wait()
+        banner_win.events.loaded.wait()  # never wait on the main window: it may stay hidden all day
         # no taskbar button / Alt-Tab entry for the banner (WS_EX_TOOLWINDOW)
         _user32.SetWindowLongW(hwnd(), -20, _user32.GetWindowLongW(hwnd(), -20) | 0x80)
-        _style_window(hwnd(), border=0x4A3D3A)  # rounded corners + subtle hairline border
+        style_frames()  # rounded corners, title bar and banner border in the theme's colours
         while True:
             try:
+                if api.look()["theme"] != applied_theme[0]:  # "Match Windows" and Windows switched
+                    style_frames()
                 # a fullscreen app started after the banner appeared: get out of its way, come back after
                 fs, shown = is_fullscreen_anywhere(), _user32.IsWindowVisible(hwnd())
                 if fs and shown:

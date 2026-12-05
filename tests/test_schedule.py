@@ -220,3 +220,61 @@ def test_summary_day_starts_at_quiet_end(tmp_path):
     assert "summary" not in [b.kind for b in g.banners]
     g.run(at(9, 1) + timedelta(days=1))
     assert "summary" in [b.kind for b in g.banners]
+
+
+# ---- settings page ----
+
+def test_nag_range_settings():
+    assert nag_range(0, 45, 90) == (45, 90)
+    assert nag_range(100, 45, 90) == (45, 55)            # escalates down to min + 10
+    assert nag_range(100, 45, 50) == (45, 50)            # range narrower than 10 stays as set
+    assert nag_range(100, 20, 60, escalation=False) == (20, 60)
+
+
+def test_custom_interval_respected(tmp_path):
+    g = Rig(tmp_path, at(9))
+    g.store.settings.nag_min, g.store.settings.nag_max, g.store.settings.escalation = 45, 50, False
+    g.sch.on_user_action()
+    g.add("x", created=at(9) - timedelta(hours=50))
+    g.run(at(15))
+    times = [t for t, b in g.shown if b.kind == "nag"]
+    gaps = [b - a for a, b in zip(times, times[1:])]
+    assert gaps and min(gaps) >= timedelta(minutes=45) and max(gaps) <= timedelta(minutes=50, seconds=15)
+
+
+def test_over_fullscreen_skips_the_hold(tmp_path):
+    g = Rig(tmp_path, at(9, 59))
+    g.add("due", due=at(10))
+    g.fs[0] = True
+    g.run(at(10, 1))
+    assert g.shown == []
+    g.store.settings.over_fullscreen = True
+    g.run(at(10, 2))
+    assert [b.kind for b in g.banners] == ["timed"]
+
+
+def test_quiet_weekends(tmp_path):
+    sat = datetime(2026, 12, 5, 9, 59)  # Saturday
+    g = Rig(tmp_path, sat)
+    g.store.settings.quiet_weekends = True
+    g.add("due", due=sat + timedelta(minutes=1))
+    g.run(sat + timedelta(hours=3))
+    assert g.shown == []
+
+
+def test_summary_off(tmp_path):
+    g = Rig(tmp_path, at(9), summary_done=False)
+    g.store.settings.summary = False
+    g.add("x")
+    g.run(at(9, 5))
+    assert all(b.kind != "summary" for b in g.banners)
+
+
+def test_banner_items_setting(tmp_path):
+    g = Rig(tmp_path, at(9, 59))
+    g.store.settings.banner_items = 3
+    for i in range(5):
+        g.add(f"t{i}", due=at(10))
+    g.run(at(10, 1))
+    b = g.banners[0]
+    assert len(b.items) == 3 and b.more == 2

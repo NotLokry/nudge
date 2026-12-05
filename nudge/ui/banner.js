@@ -62,7 +62,10 @@ function render(b) {
   if (b.more > 0) root.append(el('p', 'more', `and ${b.more} more`));
   root.append(footer);
 
-  root.className = 'banner ' + b.kind;
+  const look = b.look || {};
+  if (look.theme) document.documentElement.dataset.theme = look.theme;
+  if (look.accent) document.documentElement.style.setProperty('--accent', look.accent);
+  root.className = 'banner ' + b.kind + (look.size === 'compact' ? ' compact' : '');
   root.hidden = false;
   if (animate) {
     void root.offsetWidth;   // restart the enter animation

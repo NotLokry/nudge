@@ -154,3 +154,17 @@ def test_edit_text_only_keeps_fired_and_snooze(tmp_path):
     hidden = w.snoozed_until
     s.edit(w.id, Parsed("Water plants", recurrence=Recurrence("daily")), NOW)
     assert w.text == "Water plants" and w.snoozed_until == hidden
+
+
+def test_settings_round_trip_and_old_files(tmp_path):
+    from nudge.store import set_setting
+    p = tmp_path / "d.json"
+    s = Store(p)
+    assert set_setting(s.settings, "position", "bottom-right") and set_setting(s.settings, "volume", 30)
+    assert not set_setting(s.settings, "sound", "..\\evil.wav")
+    s.save()
+    t = Store(p); t.load()
+    assert t.settings.position == "bottom-right" and t.settings.volume == 30 and t.settings.autostart is True
+    p.write_text('{"reminders": [], "history": [], "settings": {"quiet_start": "22:00", "theme": "neon"}}')
+    u = Store(p); u.load()  # old/hand-edited file: known values load, unknown or invalid keep defaults
+    assert u.settings.quiet_start == time(22, 0) and u.settings.theme == "dark" and u.settings.nag_min == 20

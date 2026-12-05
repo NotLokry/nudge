@@ -4,6 +4,8 @@ from datetime import datetime, time, timedelta
 
 from nudge.parser import format_for_edit, parse
 from nudge.schedule import naggable
+from nudge.store import set_setting, settings_to
+from nudge.winsys import list_sounds, monitors, play_sound, windows_light_theme
 
 log = logging.getLogger(__name__)
 _JUNK = {"thank you", "thanks for watching", "you", "bye"}
@@ -69,11 +71,6 @@ def done_view(store, now: datetime) -> dict:
     return out
 
 
-def _hm(s: str) -> time:
-    h, m = s.split(":")
-    return time(int(h), int(m))
-
-
 class Api:
     def __init__(self, store, scheduler, recorder, transcriber, clock=datetime.now):
         self._store, self._scheduler = store, scheduler
@@ -81,6 +78,7 @@ class Api:
         self.on_change = lambda: None
         self.on_banner_action = lambda action: None
         self.on_banner_resize = lambda height: None
+        self.on_settings = lambda key: None
 
     # ---- internals ----
     def _commit(self, user_action=False):
@@ -115,8 +113,36 @@ class Api:
                 "later": [{**item_view(r, now), "meta": "until " + _when(r.snoozed_until, now)}
                           for r in s.later_items(now)],
                 "done": done_view(s, now),
-                "settings": {"quiet_start": st.quiet_start.strftime("%H:%M"),
-                             "quiet_end": st.quiet_end.strftime("%H:%M")}}
+                "look": self.look()}
+
+    def look(self) -> dict:
+        """What both windows need to theme themselves; 'auto' is resolved here."""
+        st = self._store.settings
+        theme = st.theme if st.theme != "auto" else ("light" if windows_light_theme() else "dark")
+        return {"theme": theme, "accent": st.accent, "size": st.banner_size}
+
+    def get_settings(self) -> dict:
+        main = {m["name"] for m in monitors() if m["primary"]}
+        screens = [{"value": "primary", "label": "Main screen"},
+                   {"value": "mouse", "label": "Screen with the mouse"}]
+        screens += [{"value": m["name"],
+                     "label": f"Screen {i} · {m['size'][0]}×{m['size'][1]}" + (" · main" if m["name"] in main else "")}
+                    for i, m in enumerate(monitors(), 1)]
+        return {"values": settings_to(self._store.settings), "screens": screens,
+                "sounds": list_sounds(), "look": self.look()}
+
+    def set_setting(self, key: str, value) -> dict:
+        if not isinstance(key, str) or not set_setting(self._store.settings, key, value):
+            return {"ok": False, "error": "That value isn't allowed"}
+        self._store.save()
+        self._scheduler.on_user_action()  # a new nag range/escalation takes effect from now
+        self.on_settings(key)
+        self.on_change()
+        return {"ok": True, "values": settings_to(self._store.settings)}
+
+    def preview_sound(self, name: str) -> None:
+        if isinstance(name, str):
+            play_sound(name, self._store.settings.volume)
 
     def edit_text(self, id: str) -> str:
         r = self._store.get(id)
@@ -186,15 +212,6 @@ class Api:
     def delete(self, id: str) -> None:
         self._store.delete(id)
         self._commit()
-
-    def set_quiet_hours(self, start: str, end: str) -> dict:
-        try:
-            qs, qe = _hm(start), _hm(end)
-        except (ValueError, AttributeError):
-            return {"ok": False, "error": "Invalid time"}
-        self._store.settings.quiet_start, self._store.settings.quiet_end = qs, qe
-        self._commit()
-        return {"ok": True}
 
     # ---- banner ----
     def banner_action(self, action: str, id: str = None):

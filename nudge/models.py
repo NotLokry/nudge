@@ -39,8 +39,26 @@ class HistoryEntry:
 
 @dataclass
 class Settings:
+    # defaults = the behaviour before the settings page existed
     quiet_start: time = time(23, 0)
     quiet_end: time = time(8, 0)
+    quiet_weekends: bool = False
+    over_fullscreen: bool = False
+    screen: str = "primary"            # "primary" | "mouse" | a monitor device name like \\.\DISPLAY1
+    position: str = "top-center"       # top-center | top-right | bottom-right
+    auto_hide: int = 0                 # seconds; 0 = stay until clicked
+    banner_size: str = "regular"       # regular | compact
+    banner_items: int = 5
+    nag_min: int = 20                  # minutes
+    nag_max: int = 60
+    escalation: bool = True
+    summary: bool = True
+    sound_when: str = "timed"          # off | timed | all
+    sound: str = "Windows Notify System Generic.wav"  # a file in C:\Windows\Media
+    volume: int = 80
+    theme: str = "dark"                # dark | light | auto
+    accent: str = "#F26B3A"
+    autostart: bool = True
 
 
 @dataclass

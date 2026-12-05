@@ -6,8 +6,11 @@ from typing import Callable
 from nudge.models import Banner
 
 
-def nag_range(age_hours: float) -> tuple[int, int]:
-    return 20, max(30, 60 - 10 * int(age_hours // 2))
+def nag_range(age_hours: float, lo: int = 20, hi: int = 60, escalation: bool = True) -> tuple[int, int]:
+    """Random gap in minutes. Escalation shrinks the top end by 10 min per 2 h ignored, down to lo+10."""
+    if not escalation:
+        return lo, hi
+    return lo, max(min(hi, lo + 10), hi - 10 * int(age_hours // 2))
 
 
 def in_quiet_hours(now: datetime, start: time, end: time) -> bool:
@@ -15,6 +18,10 @@ def in_quiet_hours(now: datetime, start: time, end: time) -> bool:
     if start == end:
         return False
     return start <= t < end if start < end else (t >= start or t < end)
+
+
+def is_quiet(now: datetime, s) -> bool:
+    return (s.quiet_weekends and now.weekday() >= 5) or in_quiet_hours(now, s.quiet_start, s.quiet_end)
 
 
 def naggable(items, now: datetime) -> list:
@@ -39,15 +46,17 @@ class Scheduler:
         if open_items:
             oldest = min(self.store.active_since(r) for r in open_items)
             age = max(0.0, (now - oldest).total_seconds() / 3600)
-        lo, hi = nag_range(age)
+        s = self.store.settings
+        lo, hi = nag_range(age, s.nag_min, s.nag_max, s.escalation)
         self._next_nag_at = now + timedelta(minutes=self._rng.uniform(lo, hi))
         self.store.state["last_nag_at"] = now.isoformat()
 
     def tick(self) -> None:
         now = self._clock()
         s = self.store.settings
-        if self._fs() or in_quiet_hours(now, s.quiet_start, s.quiet_end):
+        if (not s.over_fullscreen and self._fs()) or is_quiet(now, s):
             return
+        n = s.banner_items
         banner = None
         with self._lock:
             items = self.store.open_items(now)
@@ -64,13 +73,13 @@ class Scheduler:
                 tids = {r.id for r in timed}
                 keep = [r for r in cur.items if r.id in ids and r.id not in tids] if cur and cur.kind == "timed" else []
                 allt = timed + keep
-                banner = Banner("timed", allt[:5], max(0, len(allt) - 5))
+                banner = Banner("timed", allt[:n], max(0, len(allt) - n))
                 for r in timed:
                     r.fired = True
                 self.new_timed = True
                 self._reschedule(now, nag_items)
-            elif items and summary_due:
-                banner = Banner("summary", items[:5], max(0, len(items) - 5))
+            elif items and summary_due and s.summary:
+                banner = Banner("summary", items[:n], max(0, len(items) - n))
                 self.new_timed = False
                 self._reschedule(now, nag_items)
             elif nag_items and now >= self._next_nag_at and now >= self._paused_until:
@@ -79,9 +88,9 @@ class Scheduler:
                 if first:
                     seen = {r.id for r in first}
                     merged = first + [r for r in nag_items if r.id not in seen]
-                    banner = Banner("timed", merged[:5], max(0, len(merged) - 5))
+                    banner = Banner("timed", merged[:n], max(0, len(merged) - n))
                 else:
-                    banner = Banner("nag", nag_items[:5], max(0, len(nag_items) - 5))
+                    banner = Banner("nag", nag_items[:n], max(0, len(nag_items) - n))
                 self._reschedule(now, nag_items)
             if banner is not None:
                 self.current = banner
