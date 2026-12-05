@@ -53,7 +53,9 @@ def _rec_from(d):
 
 # Allowed values per setting; a callable validates free-form values. Booleans are checked by type.
 _CHOICES = {
-    "position": {"top-center", "top-right", "bottom-right"},
+    "position": {f"{v}-{h}" for v in ("top", "bottom") for h in ("left", "center", "right")},
+    "window_style": {"solid", "clear", "frosted"},
+    "opacity": lambda v: isinstance(v, int) and 40 <= v <= 100,
     "auto_hide": {0, 10, 30, 60},
     "banner_size": {"regular", "compact"},
     "banner_items": {3, 5, 8},
@@ -62,7 +64,7 @@ _CHOICES = {
     "nag_min": lambda v: isinstance(v, int) and 10 <= v <= 240,
     "nag_max": lambda v: isinstance(v, int) and 15 <= v <= 480,
     "volume": lambda v: isinstance(v, int) and 0 <= v <= 100,
-    "accent": lambda v: isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v) is not None,
+    "accent": lambda v: v == "system" or isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v) is not None,
     "screen": lambda v: isinstance(v, str) and 0 < len(v) < 64,
     "sound": lambda v: isinstance(v, str) and re.fullmatch(r"[\w .()-]+\.wav", v) is not None,
 }

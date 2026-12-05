@@ -15,7 +15,7 @@ import webview
 from PIL import Image, ImageDraw
 
 from nudge.api import Api, item_view
-from nudge.models import Banner
+from nudge.models import Banner, Reminder
 from nudge.schedule import Scheduler
 from nudge.speech import Recorder, Transcriber
 from nudge.store import Store, data_path
@@ -39,6 +39,26 @@ _dwm = ctypes.WinDLL("dwmapi")
 _dwm.DwmSetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
 
 
+class _AccentPolicy(ctypes.Structure):
+    _fields_ = [("state", ctypes.c_int), ("flags", ctypes.c_int), ("color", ctypes.c_uint), ("anim", ctypes.c_int)]
+
+
+class _CompositionData(ctypes.Structure):
+    _fields_ = [("attr", ctypes.c_int), ("data", ctypes.c_void_p), ("size", ctypes.c_size_t)]
+
+
+_user32.SetWindowCompositionAttribute.argtypes = [wintypes.HWND, ctypes.POINTER(_CompositionData)]
+
+
+def _blur_behind(h: int, on: bool) -> None:
+    """Blurs whatever is behind the window. Unlike the DWM acrylic backdrop this also works while
+    the window is inactive (the banner never takes focus). ponytail: undocumented but stable API
+    (WCA_ACCENT_POLICY); swap for DWMWA_SYSTEMBACKDROP_TYPE if Windows ever drops it."""
+    policy = _AccentPolicy(3 if on else 0, 0, 0, 0)  # ACCENT_ENABLE_BLURBEHIND / DISABLED
+    data = _CompositionData(19, ctypes.cast(ctypes.byref(policy), ctypes.c_void_p), ctypes.sizeof(policy))
+    _user32.SetWindowCompositionAttribute(h, ctypes.byref(data))
+
+
 def _style_window(h: int, dark: int = 1, **colors) -> None:
     """Windows 11 look: dark/light frame, rounded corners, optional caption/border COLORREF (0x00BBGGRR).
     Older Windows just ignores the attributes (the call returns an error HRESULT, no exception)."""
@@ -57,6 +77,8 @@ def _icon_image() -> Image.Image:
 
 def _title(b: Banner, store, now: datetime) -> str:
     n = len(b.items) + b.more
+    if b.kind == "test":
+        return "Test banner — change Settings to see it update"
     if b.kind == "timed":
         return "Due now"
     if b.kind == "nag":
@@ -120,8 +142,9 @@ def main() -> None:
         s = _user32.GetDpiForWindow(h) / 96
         l, t, r, b = banner_area[0] or work_area_for(st.screen)
         w, ht, m = round(BANNER_W[st.banner_size] * s), round(banner_h[0] * s), round(MARGIN * s)
-        x = l + (r - l - w) // 2 if st.position == "top-center" else r - w - m
-        y = b - ht - m if st.position == "bottom-right" else t + m
+        vert, horiz = st.position.split("-")
+        x = {"left": l + m, "center": l + (r - l - w) // 2, "right": r - w - m}[horiz]
+        y = t + m if vert == "top" else b - ht - m
         _user32.SetWindowPos(h, -1, x, y, w, ht, 0x0010)  # HWND_TOPMOST, SWP_NOACTIVATE
 
     def render(b: Banner):
@@ -176,6 +199,13 @@ def main() -> None:
         cur = scheduler.current
         if not cur:  # also re-render while hidden for fullscreen, so it comes back current
             return
+        if cur.kind == "test":  # demo items aren't real reminders: just re-render with the new look
+            if cur.items:
+                render(cur)
+            else:
+                scheduler.banner_closed(cur)
+                hide_banner()
+            return
         now = datetime.now()
         open_ids = {r.id for r in store.open_items(now)}
         items = [r for r in cur.items if r.id in open_ids]
@@ -196,9 +226,55 @@ def main() -> None:
             _style_window(hwnd(), dark, border=border)
         applied_theme[0] = theme
 
+    def apply_glass():
+        """See-through = whole-window opacity; frosted = blur-behind under a transparent page.
+        The WebView is made transparent once over a black form (black = glass for DWM's extended frame);
+        in solid mode the page paints an opaque background, so it looks exactly as before."""
+        from System import Func, Type  # pythonnet: loaded by pywebview's WinForms backend
+        from System.Drawing import Color
+        st = store.settings
+        for win in (main_win, banner_win):
+            form = win.native
+            if not form:
+                continue
+
+            def do(form=form):
+                form.BackColor = Color.Black
+                form.webview.DefaultBackgroundColor = Color.Transparent
+                form.Opacity = st.opacity / 100 if st.window_style == "clear" else 1.0
+            try:
+                form.Invoke(Func[Type](do))
+                _blur_behind(form.Handle.ToInt32(), st.window_style == "frosted")
+            except Exception:
+                log.exception("window style")
+
+    def test_banner():
+        now, st = datetime.now(), store.settings
+        demo = [Reminder("demo-1", "This is how a reminder looks", now - timedelta(hours=2), due_at=now),
+                Reminder("demo-2", "Change Position or Size and watch me move", now),
+                Reminder("demo-3", "Done, Snooze or Dismiss closes this", now)]
+        b = Banner("test", demo[:st.banner_items])
+        scheduler.current = b
+        if st.sound_when != "off":
+            play_sound(st.sound, st.volume)
+        if not _user32.IsWindowVisible(hwnd()):
+            _raise_banner()
+        render(b)
+        arm_auto_hide(b)
+
+    def on_window(action):
+        if action == "test":
+            test_banner()
+        elif action == "minimize":
+            main_win.minimize()
+        elif action == "hide":
+            main_win.hide()
+
     def on_settings(key):
         if key == "autostart":
             apply_autostart()
+        if key in ("window_style", "opacity"):
+            apply_glass()
         if key == "theme":
             style_frames()
         if key in ("screen", "position", "banner_size") and _user32.IsWindowVisible(hwnd()):
@@ -210,16 +286,20 @@ def main() -> None:
     scheduler = Scheduler(store, show_banner, is_fullscreen_anywhere)
     api = Api(store, scheduler, recorder, transcriber)
     api.on_change, api.on_banner_action, api.on_banner_resize = on_change, on_banner_action, on_banner_resize
-    api.on_settings = on_settings
+    api.on_settings, api.on_window = on_settings, on_window
 
+    # custom title bar: drag by the bar itself (not its buttons/text), fixed size
+    webview.settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True
     main_win = webview.create_window(
-        "Nudge", str(UI / "main.html"), js_api=api, width=400, height=600,
-        hidden=not first_run, background_color="#191B24")
+        "Nudge", str(UI / "main.html"), js_api=api, width=400, height=620,
+        hidden=not first_run, frameless=True, resizable=False, easy_drag=False,
+        background_color="#191B24")
     banner_win = webview.create_window(
         "Nudge banner", str(UI / "banner.html"), js_api=api, width=BANNER_W["regular"], height=120,
         frameless=True, on_top=True, focus=False, hidden=True, easy_drag=False,
         background_color="#23252F")
     main_win.events.loaded += style_frames
+    main_win.events.loaded += apply_glass
     quitting = False
 
     def on_closing():
@@ -234,12 +314,14 @@ def main() -> None:
         # no taskbar button / Alt-Tab entry for the banner (WS_EX_TOOLWINDOW)
         _user32.SetWindowLongW(hwnd(), -20, _user32.GetWindowLongW(hwnd(), -20) | 0x80)
         style_frames()  # rounded corners, title bar and banner border in the theme's colours
+        apply_glass()
         while True:
             try:
                 if api.look()["theme"] != applied_theme[0]:  # "Match Windows" and Windows switched
                     style_frames()
                 # a fullscreen app started after the banner appeared: get out of its way, come back after
-                fs, shown = is_fullscreen_anywhere(), _user32.IsWindowVisible(hwnd())
+                fs = not store.settings.over_fullscreen and is_fullscreen_anywhere()
+                shown = _user32.IsWindowVisible(hwnd())
                 if fs and shown:
                     _user32.ShowWindow(hwnd(), 0)  # SW_HIDE, keeps the rendered content
                 elif not fs and not shown and scheduler.current is not None:

@@ -132,6 +132,16 @@ def windows_light_theme() -> bool:
         return False
 
 
+def windows_accent(default: str = "#0A84FF") -> str:
+    """The Windows accent colour as #RRGGBB (stored as 0xAABBGGRR)."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM") as k:
+            v = winreg.QueryValueEx(k, "AccentColor")[0] & 0xFFFFFFFF
+        return f"#{v & 0xFF:02X}{(v >> 8) & 0xFF:02X}{(v >> 16) & 0xFF:02X}"
+    except OSError:
+        return default
+
+
 def list_sounds() -> list[str]:
     return sorted((p.name for p in MEDIA.glob("*.wav")), key=str.lower)
 

@@ -6,9 +6,10 @@ const ACCENTS = [['#F26B3A', 'Coral'], ['#0A84FF', 'Blue'], ['#30D158', 'Green']
 // [group, [[key, kind, label, options?, hint?]]]
 const SCHEMA = [
   ['Banner', [
+    ['test', 'test', 'Test banner', null, 'Shows a sample now. Leave it open and change the settings below to see them live.'],
     ['over_fullscreen', 'toggle', 'Show over fullscreen apps', null, 'Off: reminders wait until you leave a game or video.'],
     ['screen', 'select', 'Screen'],
-    ['position', 'segment', 'Position', [['top-center', 'Top'], ['top-right', 'Top right'], ['bottom-right', 'Bottom right']]],
+    ['position', 'position', 'Position'],
     ['auto_hide', 'segment', 'Hide automatically', [[0, 'Never'], [10, '10 s'], [30, '30 s'], [60, '60 s']]],
     ['banner_size', 'segment', 'Size', [['regular', 'Regular'], ['compact', 'Compact']]],
     ['banner_items', 'segment', 'Reminders shown', [[3, '3'], [5, '5'], [8, '8']]],
@@ -26,8 +27,12 @@ const SCHEMA = [
     ['volume', 'slider', 'Volume'],
   ]],
   ['Look', [
-    ['theme', 'segment', 'Theme', [['dark', 'Dark'], ['light', 'Light'], ['auto', 'Match Windows']]],
+    ['theme', 'segment', 'Theme', [['dark', 'Dark'], ['light', 'Light'], ['auto', 'Match Windows']],
+      () => `Windows is in ${opts.windows_theme} mode right now${opts.values.theme === 'auto' ? ', so Nudge is too' : ''}. Match Windows switches by itself when Windows does.`],
     ['accent', 'accent', 'Accent colour'],
+    ['window_style', 'segment', 'Transparency', [['solid', 'Off'], ['clear', 'See-through'], ['frosted', 'Frosted glass']],
+      'Applies to this window and the banner.'],
+    ['opacity', 'opacity', 'Strength', null, 'How solid the window stays. Lower = more see-through.'],
   ]],
   ['General', [
     ['autostart', 'toggle', 'Start with Windows'],
@@ -115,9 +120,52 @@ function pair(a, b, suffix) {
   return box;
 }
 
+// 3×2 picker: each button is a little screen with the banner drawn where it would appear
+function positionPicker() {
+  const box = el('div', 'posgrid');
+  box.setAttribute('role', 'group');
+  for (const vert of ['top', 'bottom']) {
+    for (const horiz of ['left', 'center', 'right']) {
+      const v = `${vert}-${horiz}`;
+      const b = el('button', `pos ${vert} ${horiz}`);
+      b.type = 'button';
+      const name = `${vert[0].toUpperCase()}${vert.slice(1)} ${horiz}`;
+      b.title = name;
+      b.setAttribute('aria-label', name);
+      b.setAttribute('aria-pressed', String(opts.values.position === v));
+      b.append(el('span', 'mini'));
+      b.addEventListener('click', () => setSetting('position', v));
+      box.append(b);
+    }
+  }
+  return box;
+}
+
+function slider(key, min, max, step, onDone) {
+  const box = el('div', 'pair');
+  const r = el('input', 'slider');
+  Object.assign(r, { type: 'range', min, max, step, value: opts.values[key] });
+  const out = el('span', 'unit', `${opts.values[key]}%`);
+  r.addEventListener('input', () => { out.textContent = `${r.value}%`; });
+  r.addEventListener('change', async () => {
+    await setSetting(key, Number(r.value));
+    if (onDone) onDone();
+  });
+  box.append(r, out);
+  return box;
+}
+
 function control(key, kind, options) {
   const v = opts.values;
   switch (kind) {
+    case 'test': {
+      const b = el('button', 'btn primary', 'Show');
+      b.type = 'button';
+      b.addEventListener('click', () => api().test_banner());
+      return b;
+    }
+    case 'position': return positionPicker();
+    case 'opacity': return slider('opacity', 40, 100, 5);
     case 'toggle': return toggle(key);
     case 'segment': return segment(key, options);
     case 'select': return select(key, opts.screens);
@@ -135,25 +183,17 @@ function control(key, kind, options) {
       box.append(s, play);
       return box;
     }
-    case 'slider': {
-      const box = el('div', 'pair');
-      const r = el('input', 'slider');
-      r.type = 'range';
-      r.min = 0;
-      r.max = 100;
-      r.step = 5;
-      r.value = v.volume;
-      const out = el('span', 'unit', `${v.volume}%`);
-      r.addEventListener('input', () => { out.textContent = `${r.value}%`; });
-      r.addEventListener('change', async () => {
-        await setSetting('volume', Number(r.value));
-        api().preview_sound(opts.values.sound);
-      });
-      box.append(r, out);
-      return box;
-    }
+    case 'slider': return slider('volume', 0, 100, 5, () => api().preview_sound(opts.values.sound));
     case 'accent': {
       const box = el('div', 'swatches');
+      const sys = el('button', 'swatch system');
+      sys.type = 'button';
+      sys.title = 'Windows accent colour';
+      sys.setAttribute('aria-label', 'Windows accent colour');
+      sys.style.background = opts.windows_accent;
+      sys.setAttribute('aria-pressed', String(v.accent === 'system'));
+      sys.addEventListener('click', () => setSetting('accent', 'system'));
+      box.append(sys, el('span', 'swatch-sep'));
       for (const [hex, name] of ACCENTS) {
         const b = el('button', 'swatch');
         b.type = 'button';
@@ -169,7 +209,8 @@ function control(key, kind, options) {
       custom.value = v.accent;
       custom.title = 'Custom colour';
       custom.setAttribute('aria-label', 'Custom colour');
-      custom.classList.toggle('on', !ACCENTS.some(([h]) => h.toLowerCase() === v.accent.toLowerCase()));
+      custom.classList.toggle('on', v.accent !== 'system' && !ACCENTS.some(([h]) => h.toLowerCase() === v.accent.toLowerCase()));
+      if (v.accent === 'system') custom.value = opts.windows_accent;
       custom.addEventListener('change', () => setSetting('accent', custom.value));
       box.append(custom);
       return box;
@@ -190,7 +231,9 @@ function renderSettings() {
       const row = el('li', 'set-row' + (stacked ? ' stack' : ''));
       const text = el('div', 'set-text');
       text.append(el('span', 'set-label', label));
-      if (hint) text.append(el('span', 'set-hint', hint));
+      const h = typeof hint === 'function' ? hint() : hint;
+      if (h) text.append(el('span', 'set-hint', h));
+      if (key === 'opacity') row.classList.toggle('off', opts.values.window_style === 'solid');
       row.append(text, control(key, kind, options));
       ul.append(row);
     }
@@ -208,6 +251,7 @@ async function openSettings() {
   }
   applyLook(opts.look);
   renderSettings();
+  $('#settings').scrollTop = 0;
   $('#list-view').hidden = true;
   $('#settings-view').hidden = false;
 }

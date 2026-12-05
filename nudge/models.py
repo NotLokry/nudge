@@ -45,7 +45,7 @@ class Settings:
     quiet_weekends: bool = False
     over_fullscreen: bool = False
     screen: str = "primary"            # "primary" | "mouse" | a monitor device name like \\.\DISPLAY1
-    position: str = "top-center"       # top-center | top-right | bottom-right
+    position: str = "top-center"       # {top,bottom}-{left,center,right}
     auto_hide: int = 0                 # seconds; 0 = stay until clicked
     banner_size: str = "regular"       # regular | compact
     banner_items: int = 5
@@ -57,7 +57,9 @@ class Settings:
     sound: str = "Windows Notify System Generic.wav"  # a file in C:\Windows\Media
     volume: int = 80
     theme: str = "dark"                # dark | light | auto
-    accent: str = "#F26B3A"
+    accent: str = "#F26B3A"            # #RRGGBB or "system" (the Windows accent colour)
+    window_style: str = "solid"        # solid | clear (see-through) | frosted (blurred glass)
+    opacity: int = 85                  # % for clear/frosted
     autostart: bool = True
 
 

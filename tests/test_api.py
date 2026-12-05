@@ -123,7 +123,7 @@ def test_list_shapes_and_done_groups(tmp_path):
     assert [(x["text"], x["when"]) for x in d["done"]["today"]] == [("t2", "09:55"), ("t", "09:00")]
     assert [(x["text"], x["when"]) for x in d["done"]["week"]] == [("w", "Mon")]
     assert [(x["text"], x["when"]) for x in d["done"]["earlier"]] == [("e", "Nov 20")]
-    assert d["look"] == {"theme": "dark", "accent": "#F26B3A", "size": "regular"}
+    assert d["look"] == {"theme": "dark", "accent": "#F26B3A", "size": "regular", "glass": "solid", "opacity": 85}
 
 
 def test_mutations_and_snooze(tmp_path):
@@ -158,6 +158,12 @@ def test_set_setting(tmp_path):
     assert api.set_setting("nag_min", 70)["values"]["nag_max"] == 75  # range kept usable
     assert api.set_setting("theme", "light")["ok"] and api.list()["look"]["theme"] == "light"
     assert seen == ["quiet_start", "nag_min", "nag_min", "theme"]
+    for pos in ("top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"):
+        assert api.set_setting("position", pos)["ok"]
+    assert api.set_setting("window_style", "frosted")["ok"] and not api.set_setting("opacity", 20)["ok"]
+    assert api.set_setting("accent", "system")["ok"]
+    look = api.look()
+    assert look["glass"] == "frosted" and look["accent"].startswith("#") and len(look["accent"]) == 7
     assert "change" in api.calls and api._store.path.exists()
 
 

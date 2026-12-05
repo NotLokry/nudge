@@ -5,7 +5,7 @@ from datetime import datetime, time, timedelta
 from nudge.parser import format_for_edit, parse
 from nudge.schedule import naggable
 from nudge.store import set_setting, settings_to
-from nudge.winsys import list_sounds, monitors, play_sound, windows_light_theme
+from nudge.winsys import list_sounds, monitors, play_sound, windows_accent, windows_light_theme
 
 log = logging.getLogger(__name__)
 _JUNK = {"thank you", "thanks for watching", "you", "bye"}
@@ -79,6 +79,7 @@ class Api:
         self.on_banner_action = lambda action: None
         self.on_banner_resize = lambda height: None
         self.on_settings = lambda key: None
+        self.on_window = lambda action: None
 
     # ---- internals ----
     def _commit(self, user_action=False):
@@ -116,10 +117,12 @@ class Api:
                 "look": self.look()}
 
     def look(self) -> dict:
-        """What both windows need to theme themselves; 'auto' is resolved here."""
+        """What both windows need to theme themselves; "auto" and "system" are resolved here."""
         st = self._store.settings
         theme = st.theme if st.theme != "auto" else ("light" if windows_light_theme() else "dark")
-        return {"theme": theme, "accent": st.accent, "size": st.banner_size}
+        accent = windows_accent() if st.accent == "system" else st.accent
+        return {"theme": theme, "accent": accent, "size": st.banner_size,
+                "glass": st.window_style, "opacity": st.opacity}
 
     def get_settings(self) -> dict:
         main = {m["name"] for m in monitors() if m["primary"]}
@@ -129,7 +132,19 @@ class Api:
                      "label": f"Screen {i} · {m['size'][0]}×{m['size'][1]}" + (" · main" if m["name"] in main else "")}
                     for i, m in enumerate(monitors(), 1)]
         return {"values": settings_to(self._store.settings), "screens": screens,
-                "sounds": list_sounds(), "look": self.look()}
+                "sounds": list_sounds(), "look": self.look(),
+                "windows_theme": "light" if windows_light_theme() else "dark",
+                "windows_accent": windows_accent()}
+
+    # ---- window controls (custom title bar) and the settings preview ----
+    def test_banner(self) -> None:
+        self.on_window("test")
+
+    def minimize(self) -> None:
+        self.on_window("minimize")
+
+    def hide_main(self) -> None:
+        self.on_window("hide")
 
     def set_setting(self, key: str, value) -> dict:
         if not isinstance(key, str) or not set_setting(self._store.settings, key, value):

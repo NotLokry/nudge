@@ -28,6 +28,7 @@
       screen: 'primary', position: 'top-center', auto_hide: 0, banner_size: 'regular', banner_items: 5,
       nag_min: 20, nag_max: 60, escalation: true, summary: true, sound_when: 'timed',
       sound: 'Windows Notify System Generic.wav', volume: 80, theme: 'dark', accent: '#F26B3A', autostart: true,
+      window_style: 'solid', opacity: 85,
     };
     const ok = (extra) => Promise.resolve({ ok: true, ...extra });
     const find = (id) => state.open.find((i) => i.id === id) || state.later.find((i) => i.id === id);
@@ -91,12 +92,17 @@
           screens: [{ value: 'primary', label: 'Main screen' }, { value: 'mouse', label: 'Screen with the mouse' },
                     { value: '\\\\.\\DISPLAY2', label: 'Screen 2 · 1920×1080 · main' }],
           sounds: ['Alarm01.wav', 'chimes.wav', 'Windows Notify System Generic.wav'],
-          look: { ...state.look },
+          look: { ...state.look }, windows_theme: 'dark', windows_accent: '#0078D4',
         }),
+        test_banner: () => { console.log('test banner'); return ok(); },
+        minimize: () => { console.log('minimize'); return ok(); },
+        hide_main: () => { console.log('hide'); return ok(); },
         set_setting(key, value) {
           values[key] = value;
           if (values.nag_max < values.nag_min + 5) values.nag_max = values.nag_min + 5;
-          state.look = { theme: values.theme === 'auto' ? 'dark' : values.theme, accent: values.accent, size: values.banner_size };
+          state.look = { theme: values.theme === 'auto' ? 'dark' : values.theme,
+            accent: values.accent === 'system' ? '#0078D4' : values.accent, size: values.banner_size,
+            glass: values.window_style, opacity: values.opacity };
           setTimeout(() => window.refresh && refresh(), 0);
           return ok({ values: { ...values } });
         },

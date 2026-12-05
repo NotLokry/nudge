@@ -81,14 +81,52 @@ svg .solid { fill: currentColor; stroke: none; }
 
 [hidden] { display: none !important; }
 
+/* Frosted glass (Settings → Transparency): Windows draws acrylic behind a transparent page,
+   so the page only tints it. See-through is whole-window opacity and needs no CSS. */
+:root[data-glass="frosted"] body.main-page { background: color-mix(in srgb, var(--bg) calc(var(--glass) * 100%), transparent); }
+:root[data-glass="frosted"] body.banner-page { background: color-mix(in srgb, var(--banner-bg) calc(var(--glass) * 100%), transparent); }
+
 /* ---------- main window ---------- */
 
 .main-page {
   height: 100vh;
   display: flex;
   flex-direction: column;
-  padding: 14px 16px 0;
+  padding: 0 16px;
 }
+
+/* custom title bar: the bar itself drags the window (pywebview-drag-region, direct target only) */
+.titlebar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  margin: 0 -16px 2px;
+  padding: 0 14px;
+  flex: none;
+}
+.light {
+  position: relative;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.25);
+}
+.light.close { background: #FF5F57; }
+.light.min { background: #FEBC2E; }
+.light::after {               /* glyph shows on hover, like macOS */
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: rgba(0, 0, 0, 0.55);
+  font: 700 10px/1 system-ui, sans-serif;
+  opacity: 0;
+}
+.light.close::after { content: "×"; font-size: 12px; }
+.light.min::after { content: "–"; }
+.titlebar:hover .light::after { opacity: 1; }
+.light:active:not(:disabled) { transform: none; filter: brightness(0.85); }
 
 .top {
   display: flex;
@@ -431,6 +469,36 @@ select option { background: var(--menu-bg); color: var(--text); }
 .slider { width: 130px; accent-color: var(--accent); cursor: pointer; }
 
 .swatches { display: flex; align-items: center; gap: 10px; }
+.swatch-sep { width: 0.5px; height: 20px; background: var(--sep); }
+
+/* position picker: six mini screens */
+.posgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.pos {
+  position: relative;
+  height: 46px;
+  border-radius: 8px;
+  background: var(--fill);
+  box-shadow: inset 0 0 0 1.5px transparent;
+}
+.pos:hover { background: var(--fill-2); }
+.pos[aria-pressed="true"] { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.pos:active:not(:disabled) { transform: scale(0.97); }
+.mini {
+  position: absolute;
+  width: 34%;
+  height: 22%;
+  border-radius: 3px;
+  background: var(--muted);
+}
+.pos[aria-pressed="true"] .mini { background: var(--accent); }
+.pos.top .mini { top: 14%; }
+.pos.bottom .mini { bottom: 14%; }
+.pos.left .mini { left: 8%; }
+.pos.center .mini { left: 33%; }
+.pos.right .mini { right: 8%; }
+
+.set-row.off { opacity: 0.45; pointer-events: none; }
+.set-row > .btn { flex: none; }
 .swatch {
   width: 26px;
   height: 26px;

@@ -63,8 +63,11 @@ function render(b) {
   root.append(footer);
 
   const look = b.look || {};
-  if (look.theme) document.documentElement.dataset.theme = look.theme;
-  if (look.accent) document.documentElement.style.setProperty('--accent', look.accent);
+  const html = document.documentElement;
+  if (look.theme) html.dataset.theme = look.theme;
+  if (look.accent) html.style.setProperty('--accent', look.accent);
+  html.dataset.glass = look.glass || 'solid';
+  html.style.setProperty('--glass', String((look.opacity || 100) / 100));
   root.className = 'banner ' + b.kind + (look.size === 'compact' ? ' compact' : '');
   root.hidden = false;
   if (animate) {

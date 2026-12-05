@@ -110,8 +110,11 @@ function render(d) {
 // Theme and accent come from Settings; shared with settings.js.
 function applyLook(look) {
   if (!look) return;
-  document.documentElement.dataset.theme = look.theme;
-  document.documentElement.style.setProperty('--accent', look.accent);
+  const root = document.documentElement;
+  root.dataset.theme = look.theme;
+  root.dataset.glass = look.glass || 'solid';
+  root.style.setProperty('--accent', look.accent);
+  root.style.setProperty('--glass', String((look.opacity || 100) / 100));
 }
 
 function itemRow(it, flash) {
@@ -249,6 +252,8 @@ function startRecording() {
 }
 
 $('#record').addEventListener('click', toggleRecord);
+$('#win-close').addEventListener('click', () => { if (ready) api().hide_main(); });
+$('#win-min').addEventListener('click', () => { if (ready) api().minimize(); });
 
 $('#new').addEventListener('keydown', async (e) => {
   if (e.key !== 'Enter' || e.isComposing || !ready) return;

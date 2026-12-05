@@ -7,6 +7,12 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="main-page">
+  <!-- custom title bar: drag by the bar; macOS-style close (hides to tray) and minimise -->
+  <div class="titlebar pywebview-drag-region">
+    <button id="win-close" class="light close" type="button" title="Close" aria-label="Close"></button>
+    <button id="win-min" class="light min" type="button" title="Minimise" aria-label="Minimise"></button>
+  </div>
+
   <div id="list-view" class="view">
     <header class="top">
       <h1>Reminders</h1>
