@@ -297,17 +297,20 @@ def main() -> None:
             main_win.hide()
 
     def on_settings(key):
-        if key == "autostart":
-            apply_autostart()
-        if key in ("window_style", "opacity"):
-            apply_glass()
-        if key == "theme":
-            style_frames()
-        if key in ("screen", "position", "banner_size") and on_screen[0]:
-            banner_area[0] = work_area_for(store.settings.screen)
-            place_banner()
-        if key == "auto_hide" and scheduler.current is not None:
-            arm_auto_hide(scheduler.current)
+        try:  # the setting is already saved; applying it to the windows must never undo that
+            if key == "autostart":
+                apply_autostart()
+            if key in ("window_style", "opacity"):
+                apply_glass()
+            if key == "theme":
+                style_frames()
+            if key in ("screen", "position", "banner_size") and on_screen[0]:
+                banner_area[0] = work_area_for(store.settings.screen)
+                place_banner()
+            if key == "auto_hide" and scheduler.current is not None:
+                arm_auto_hide(scheduler.current)
+        except Exception:
+            log.exception("applying setting %s", key)
 
     scheduler = Scheduler(store, show_banner, is_fullscreen_anywhere)
     api = Api(store, scheduler, recorder, transcriber)
@@ -334,6 +337,16 @@ def main() -> None:
         main_win.hide()
         return False  # cancel: closing the window only hides it
     main_win.events.closing += on_closing
+
+    def on_banner_closing():
+        # The banner lives for the whole session (parked off-screen when idle). Something outside
+        # Nudge once closed it (a WM_CLOSE from Windows or another app), which left a disposed
+        # form behind and broke every later banner call. Only Quit may close it.
+        if quitting:
+            return True
+        log.warning("blocked an outside request to close the banner window")
+        return False
+    banner_win.events.closing += on_banner_closing
 
     def tick_loop():
         banner_win.events.loaded.wait()  # never wait on the main window: it may stay hidden all day
