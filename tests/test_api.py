@@ -268,3 +268,25 @@ def test_snooze_all_covers_items_beyond_banner(tmp_path):
     api._scheduler.current.kind = "nag"
     api.banner_action("snooze_all_1h")
     assert all(api._store.get(r.id).snoozed_until == NOW + timedelta(hours=1) for r in items + [extra])
+
+
+def test_deadline_star_streak_labels_and_links(tmp_path):
+    from nudge.models import HistoryEntry
+    api = make(tmp_path)
+    s = api._store
+    assert item_view(Reminder("a", "x", NOW, deadline=datetime(2026, 12, 4, 23, 59)), NOW)["meta"] == "due Fri"
+    assert item_view(Reminder("a", "x", NOW, deadline=datetime(2026, 12, 1, 23, 59)), NOW)["meta"] == "due today"
+    v = item_view(Reminder("a", "x", NOW, deadline=datetime(2026, 11, 30, 23, 59)), NOW)
+    assert v["meta"].startswith("overdue") and v["overdue"]
+    r = Reminder("w", "Water", NOW - timedelta(days=5), recurrence=Recurrence("daily"))
+    hist = [HistoryEntry("w", "Water", NOW - timedelta(days=d)) for d in (1, 2, 3)]
+    assert item_view(r, NOW, hist)["meta"] == "↻ daily · 🔥 3 days"
+    star = s.add(Parsed("star"), NOW)
+    other = s.add(Parsed("other"), NOW)
+    api.set_important(star.id, True)
+    assert api.list()["open"][0]["important"] is True
+    api._scheduler.current = Banner("nag", [star, other])
+    api.banner_action("snooze_all_1h")
+    assert s.get(star.id).snoozed_until is None and s.get(other.id).snoozed_until is not None
+    assert api.open_link("javascript:alert(1)") == {"ok": False, "error": "Bad request"}
+    assert api.open_link("file:///C:/Windows") == {"ok": False, "error": "Bad request"}

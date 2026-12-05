@@ -23,6 +23,19 @@ TOM = re.compile(rf"\b(tomorrow|today)\b(?:\s+({PARTS})\b)?", _I)
 THIS = re.compile(rf"\bthis\s+({PARTS})\b", _I)
 TONIGHT = re.compile(r"\btonight\b", _I)
 WEEKDAY = re.compile(rf"\b(?:on|this|next)\s+({DAY})\b", _I)
+MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+MON = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+END_OF_DAY = time(23, 59)
+
+# "by …" deadline phrases, tried at the start of the text after "by"
+BY = re.compile(r"\bby\s+", _I)
+BY_DATES = [
+    (re.compile(r"(tomorrow|today|tonight)\b", _I), "rel"),
+    (re.compile(rf"(?:next\s+|this\s+)?({DAY})\b", _I), "day"),
+    (re.compile(r"(\d{4})-(\d{2})-(\d{2})\b", _I), "iso"),
+    (re.compile(rf"{MON}\s+(\d{{1,2}})(?:st|nd|rd|th)?\b", _I), "md"),
+    (re.compile(rf"(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?{MON}", _I), "dm"),
+]
 
 RECS = [
     (re.compile(r"\bevery\s+(\d+)\s+days?\b", _I), lambda m: Recurrence("every_n_days", n=int(m[1]))),
@@ -73,13 +86,52 @@ def _find_time(t):
 
 def parse(text: str, now: datetime) -> Parsed:
     try:
-        return _parse(text, now)
+        t, deadline = _deadline(PREFIX.sub("", text.strip(), count=1), now)
+        p = _parse(t, now)
+        p.deadline = deadline
+        return p
     except Exception:
         return Parsed(_clean(text))
 
 
+def _deadline(t, now):
+    """Cuts a "by <date> [at <time>]" or "by <time>" phrase -> (rest of text, deadline or None)."""
+    for by in BY.finditer(t):
+        tail, d, hm, end = t[by.end():], None, None, by.end()
+        for rx, kind in BY_DATES:
+            m = rx.match(tail)
+            if not m:
+                continue
+            if kind == "rel":
+                w = m[1].lower()
+                d = now.date() + timedelta(days=w == "tomorrow")
+                hm = (20, 0) if w == "tonight" else None
+            elif kind == "day":
+                d = now.date() + timedelta(days=(DAYS.index(m[1].lower()) - now.weekday()) % 7 or 7)
+            else:
+                y, mo, dy = ((int(m[1]), int(m[2]), int(m[3])) if kind == "iso" else
+                             (now.year, MONTHS.index(m[1][:3].lower()) + 1, int(m[2])) if kind == "md" else
+                             (now.year, MONTHS.index(m[2][:3].lower()) + 1, int(m[1])))
+                d = date(y, mo, dy)
+                if kind != "iso" and d < now.date():
+                    d = date(y + 1, mo, dy)  # "by Jan 5" said in December
+            end += m.end()
+            tail = t[end:]
+            break
+        tm, thm = _find_time(tail)  # an optional "at 5" right after the date, or a bare "by 5pm"
+        if tm and not tail[:tm.start()].strip():
+            hm, end = thm, end + tm.end()
+        if d is None and hm is None:
+            continue  # "by the window": not a deadline
+        dl = datetime.combine(d or now.date(), time(*hm) if hm else END_OF_DAY)
+        if d is None and dl <= now:
+            dl += timedelta(days=1)
+        return t[:by.start()] + " " + t[end:], dl
+    return t, None
+
+
 def _parse(text, now):
-    t = PREFIX.sub("", text.strip(), count=1)
+    t = text
 
     for rx, build in RECS:
         m, t2 = _cut(rx, t)
@@ -138,25 +190,30 @@ def _parse(text, now):
     return Parsed(_clean(t), due)
 
 
+def _day_words(dt: datetime, now: datetime, on: str) -> str:
+    n = (dt.date() - now.date()).days
+    if n == 0:
+        return "today"
+    if n == 1:
+        return "tomorrow"
+    if 2 <= n <= 6:
+        return f"{on}{DAYS[dt.weekday()].capitalize()}"
+    return f"{on}{dt:%Y-%m-%d}"
+
+
 def format_for_edit(r: Reminder, now: datetime) -> str:
+    parts = [r.text]
     c = r.recurrence
     if c:
         s = {"daily": "every day", "weekdays": "every weekday",
              "every_n_days": f"every {c.n} days"}.get(c.kind) \
             or "every " + " and ".join(DAYS[i].capitalize() for i in c.days)
-        if c.time:
-            s += f" at {c.time}"
+        parts.append(s + (f" at {c.time}" if c.time else ""))
     elif r.due_at:
-        n = (r.due_at.date() - now.date()).days
-        hm = r.due_at.strftime("%H:%M")
-        if n == 0:
-            s = f"today at {hm}"
-        elif n == 1:
-            s = f"tomorrow at {hm}"
-        elif 2 <= n <= 6:
-            s = f"on {DAYS[r.due_at.weekday()].capitalize()} at {hm}"
-        else:
-            s = f"on {r.due_at:%Y-%m-%d} at {hm}"
-    else:
-        return r.text
-    return f"{r.text} {s}"
+        parts.append(f"{_day_words(r.due_at, now, 'on ')} at {r.due_at:%H:%M}")
+    if r.deadline:
+        s = "by " + _day_words(r.deadline, now, "")
+        if r.deadline.time() != END_OF_DAY:
+            s += f" at {r.deadline:%H:%M}"
+        parts.append(s)
+    return " ".join(parts)

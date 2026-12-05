@@ -4,7 +4,7 @@ import re
 import threading
 import uuid
 from dataclasses import fields
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from nudge.models import HistoryEntry, Parsed, Recurrence, Reminder, Settings
@@ -33,6 +33,31 @@ def next_occurrence(rec: Recurrence, after: datetime, day_start: time) -> dateti
                 or (rec.kind == "weekly" and d.weekday() in rec.days)):
             return cand
     raise ValueError(f"no occurrence for {rec}")  # e.g. weekly with no days
+
+
+def streak(rec: Recurrence, done: set[date], today: date) -> int:
+    """How many occurrences in a row were done, counting back from today. Today's occurrence not
+    done yet doesn't break it (the day isn't over). every_n_days: done dates no more than n apart."""
+    if rec.kind == "every_n_days":
+        ds = sorted(done, reverse=True)
+        if not ds or (today - ds[0]).days > rec.n:
+            return 0
+        n = 1
+        for a, b in zip(ds, ds[1:]):
+            if (a - b).days > rec.n:
+                break
+            n += 1
+        return n
+    n, d = 0, today
+    for _ in range(800):  # ~2 years of daily, plenty for any rule
+        if (rec.kind == "daily" or (rec.kind == "weekdays" and d.weekday() < 5)
+                or (rec.kind == "weekly" and d.weekday() in rec.days)):
+            if d in done:
+                n += 1
+            elif d != today:
+                break
+        d -= timedelta(days=1)
+    return n
 
 
 def _dt(s):
@@ -124,7 +149,9 @@ class Store:
         reminders = [Reminder(
             id=r["id"], text=r["text"], created_at=_dt(r["created_at"]), due_at=_dt(r.get("due_at")),
             recurrence=_rec_from(r.get("recurrence")), snoozed_until=_dt(r.get("snoozed_until")),
-            done_at=_dt(r.get("done_at")), fired=bool(r.get("fired", False))) for r in d["reminders"]]
+            done_at=_dt(r.get("done_at")), fired=bool(r.get("fired", False)),
+            deadline=_dt(r.get("deadline")), important=bool(r.get("important", False)))
+            for r in d["reminders"]]
         history = [HistoryEntry(h["reminder_id"], h["text"], _dt(h["done_at"])) for h in d["history"]]
         settings = settings_from(d.get("settings", {}))
         state = d.get("state", {})
@@ -156,7 +183,8 @@ class Store:
                 "reminders": [{"id": r.id, "text": r.text, "created_at": _iso(r.created_at),
                                "due_at": _iso(r.due_at), "recurrence": _rec_to(r.recurrence),
                                "snoozed_until": _iso(r.snoozed_until), "done_at": _iso(r.done_at),
-                               "fired": r.fired} for r in self.reminders],
+                               "fired": r.fired, "deadline": _iso(r.deadline), "important": r.important}
+                              for r in self.reminders],
                 "history": [{"reminder_id": h.reminder_id, "text": h.text, "done_at": _iso(h.done_at)}
                             for h in self.history],
                 "settings": settings_to(self.settings),
@@ -199,7 +227,8 @@ class Store:
     # ---- operations ----
     def add(self, p: Parsed, now: datetime) -> Reminder:
         with self._lock:
-            r = Reminder(id=uuid.uuid4().hex, text=p.text, created_at=now, due_at=p.due_at, recurrence=p.recurrence)
+            r = Reminder(id=uuid.uuid4().hex, text=p.text, created_at=now, due_at=p.due_at,
+                         recurrence=p.recurrence, deadline=p.deadline)
             if r.recurrence:
                 self._schedule(r, now, self._after_for_new(r.recurrence, now), first=True)
             self.reminders.append(r)
@@ -247,11 +276,11 @@ class Store:
             r = self._get(id)
             if r is None:
                 return
-            r.text = p.text
+            r.text, r.deadline = p.text, p.deadline
             # recurring due_at is derived (Parsed.due_at is None), so compare the rule only
             same = r.recurrence == p.recurrence and (p.recurrence or r.due_at == p.due_at)
             if same:
-                return  # text-only edit: keep fired/snooze state
+                return  # text/deadline-only edit: keep fired/snooze state
             r.due_at, r.recurrence, r.snoozed_until, r.fired = p.due_at, p.recurrence, None, False
             if r.recurrence:
                 self._schedule(r, now, self._after_for_new(r.recurrence, now), first=True)
@@ -260,7 +289,13 @@ class Store:
         with self._lock:
             r = self._get(id)
             if r:
-                r.due_at, r.recurrence, r.snoozed_until, r.fired = None, None, None, False
+                r.due_at, r.recurrence, r.snoozed_until, r.fired, r.deadline = None, None, None, False, None
+
+    def set_important(self, id: str, on: bool) -> None:
+        with self._lock:
+            r = self._get(id)
+            if r:
+                r.important = bool(on)
 
     def delete(self, id: str) -> None:
         with self._lock:
@@ -275,10 +310,15 @@ class Store:
             items = [r for r in self.reminders
                      if r.done_at is None and (r.snoozed_until is None or r.snoozed_until <= now)]
 
-            def key(r):
-                if r.due_at is None:
-                    return (2, r.created_at)
-                return (0 if r.due_at <= now else 1, r.due_at)
+            def key(r):  # starred first; then overdue timed, deadlines, future timed, untimed
+                first = 0 if r.important else 1
+                if r.due_at is not None and r.due_at <= now:
+                    return (first, 0, r.due_at)
+                if r.deadline is not None:
+                    return (first, 1, r.deadline)
+                if r.due_at is not None:
+                    return (first, 2, r.due_at)
+                return (first, 3, r.created_at)
             return sorted(items, key=key)
 
     def later_items(self, now: datetime) -> list[Reminder]:

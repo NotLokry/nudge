@@ -278,3 +278,15 @@ def test_banner_items_setting(tmp_path):
     g.run(at(10, 1))
     b = g.banners[0]
     assert len(b.items) == 3 and b.more == 2
+
+
+def test_deadline_pressure_shrinks_the_gap():
+    from nudge.schedule import deadline_pressure
+    from nudge.models import Reminder
+    now = at(9)
+    far = Reminder("a", "far", now, deadline=now + timedelta(days=5))
+    soon = Reminder("b", "soon", now, deadline=now + timedelta(hours=40))
+    today = Reminder("c", "today", now, deadline=now + timedelta(hours=5))
+    assert deadline_pressure([far], now) == 0 and deadline_pressure([soon], now) == 2
+    assert deadline_pressure([far, today], now) == 6
+    assert nag_range(deadline_pressure([today], now)) == (20, 30)

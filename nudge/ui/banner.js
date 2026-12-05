@@ -49,7 +49,8 @@ function render(b) {
     tick.innerHTML = CHECK;
     tick.title = 'Mark done';
     tick.setAttribute('aria-label', 'Mark done');
-    row.append(tick, el('span', 'text', it.text), el('span', 'meta' + (it.overdue ? ' overdue' : ''), it.meta));
+    row.append(tick, reminderText(it.text, it.important),
+      el('span', 'meta' + (it.overdue ? ' overdue' : ''), it.meta));
     rows.append(row);
   }
 

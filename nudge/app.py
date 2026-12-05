@@ -115,7 +115,8 @@ def main() -> None:
     store.load()
     if first_run:
         store.save()  # the main window only auto-opens on the very first run
-    autostart_cmd = f'"{Path(sys.executable).with_name("pythonw.exe")}" -m nudge'
+    autostart_cmd = (f'"{sys.executable}"' if getattr(sys, "frozen", False)  # Nudge.exe (PyInstaller)
+                     else f'"{Path(sys.executable).with_name("pythonw.exe")}" -m nudge')
 
     def apply_autostart():
         try:
@@ -168,7 +169,7 @@ def main() -> None:
     def render(b: Banner):
         now = datetime.now()
         view = {"kind": b.kind, "title": _title(b, store, now), "look": api.look(),
-                "items": [item_view(r, now) for r in b.items], "more": b.more}
+                "items": [item_view(r, now, store.history) for r in b.items], "more": b.more}
         banner_win.evaluate_js(f"render({json.dumps(view)})")
 
     def _raise_banner():

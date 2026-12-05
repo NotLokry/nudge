@@ -168,3 +168,34 @@ def test_settings_round_trip_and_old_files(tmp_path):
     p.write_text('{"reminders": [], "history": [], "settings": {"quiet_start": "22:00", "theme": "neon"}}')
     u = Store(p); u.load()  # old/hand-edited file: known values load, unknown or invalid keep defaults
     assert u.settings.quiet_start == time(22, 0) and u.settings.theme == "dark" and u.settings.nag_min == 20
+
+
+# ---- deadlines, stars, streaks ----
+
+def test_deadline_and_star_persist_and_sort(tmp_path):
+    s = Store(tmp_path / "d.json")
+    plain = s.add(Parsed("plain"), NOW)
+    dl = s.add(Parsed("deadline", deadline=datetime(2026, 12, 4, 23, 59)), NOW)
+    star = s.add(Parsed("star"), NOW)
+    s.set_important(star.id, True)
+    assert [r.text for r in s.open_items(NOW)] == ["star", "deadline", "plain"]
+    s.save()
+    t = Store(tmp_path / "d.json"); t.load()
+    assert t.get(dl.id).deadline == datetime(2026, 12, 4, 23, 59) and t.get(star.id).important
+    t.clear_time(dl.id)
+    assert t.get(dl.id).deadline is None
+
+
+def test_streak():
+    from datetime import date
+    from nudge.store import streak
+    today = date(2026, 12, 10)  # Thursday
+    days = {date(2026, 12, d) for d in (7, 8, 9)}
+    assert streak(Recurrence("daily"), days, today) == 3            # today not done yet: no break
+    assert streak(Recurrence("daily"), days | {today}, today) == 4
+    assert streak(Recurrence("daily"), {date(2026, 12, 7)}, today) == 0  # missed the 8th and 9th
+    wk = {date(2026, 12, 4), date(2026, 12, 7), date(2026, 12, 8), date(2026, 12, 9)}  # Fri, Mon, Tue, Wed
+    assert streak(Recurrence("weekdays"), wk, today) == 4           # the weekend doesn't break it
+    mondays = {date(2026, 11, 23), date(2026, 11, 30), date(2026, 12, 7)}
+    assert streak(Recurrence("weekly", days=[0]), mondays, today) == 3
+    assert streak(Recurrence("every_n_days", n=3), {date(2026, 12, 4), date(2026, 12, 7), date(2026, 12, 9)}, today) == 3

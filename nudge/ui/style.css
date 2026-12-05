@@ -316,6 +316,17 @@ summary.section-label:hover::after { color: color-mix(in srgb, var(--accent) 80%
 }
 .icon-btn:hover { background: var(--fill); color: var(--text); }
 .icon-btn.danger:hover { color: #FF453A; }
+.icon-btn.starred { color: var(--highlight); }
+
+.star-mark { color: var(--highlight); margin-right: 5px; font-size: 0.9em; }
+.link {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.link:hover { border-bottom-color: var(--accent); }
 
 .menu {
   display: none;

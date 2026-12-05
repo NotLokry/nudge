@@ -24,6 +24,16 @@ def is_quiet(now: datetime, s) -> bool:
     return (s.quiet_weekends and now.weekday() >= 5) or in_quiet_hours(now, s.quiet_start, s.quiet_end)
 
 
+def deadline_pressure(items, now: datetime) -> float:
+    """Counts as hours ignored for escalation: a deadline within 3 days nags a bit more, within 24 h
+    (or already passed) the most — the same as something ignored for 6 h."""
+    left = [(r.deadline - now).total_seconds() / 3600 for r in items if r.deadline]
+    if not left:
+        return 0.0
+    soonest = min(left)
+    return 6.0 if soonest <= 24 else 2.0 if soonest <= 72 else 0.0
+
+
 def naggable(items, now: datetime) -> list:
     """R9: timed items not yet due get their own banner; they don't nag or age the nag interval."""
     return [r for r in items if not (r.due_at and r.due_at > now)]
@@ -46,6 +56,7 @@ class Scheduler:
         if open_items:
             oldest = min(self.store.active_since(r) for r in open_items)
             age = max(0.0, (now - oldest).total_seconds() / 3600)
+            age = max(age, deadline_pressure(open_items, now))
         s = self.store.settings
         lo, hi = nag_range(age, s.nag_min, s.nag_max, s.escalation)
         self._next_nag_at = now + timedelta(minutes=self._rng.uniform(lo, hi))

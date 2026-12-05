@@ -88,3 +88,26 @@ def test_format_for_edit_round_trips(due, rec):
     r = Reminder("x", "Call the dentist", NOW, due_at=due, recurrence=rec)
     p = parse(format_for_edit(r, NOW), NOW)
     assert (p.text, p.due_at, p.recurrence) == ("Call the dentist", due, rec)
+
+
+# ---- "by ..." deadlines ----
+
+@pytest.mark.parametrize("text,exp_text,exp_dl", [
+    ("3d print stuff by Friday", "3d print stuff", datetime(2026, 12, 4, 23, 59)),
+    ("pay rent by tomorrow", "Pay rent", datetime(2026, 12, 2, 23, 59)),
+    ("send report by 5pm", "Send report", datetime(2026, 12, 1, 17, 0)),
+    ("renew passport by Dec 20", "Renew passport", datetime(2026, 12, 20, 23, 59)),
+    ("call by 20th of January", "Call", datetime(2027, 1, 20, 23, 59)),
+    ("finish essay by 2026-12-10 at 18:00", "Finish essay", datetime(2026, 12, 10, 18, 0)),
+    ("Remind me to email Tom by Friday at 3", "Email Tom", datetime(2026, 12, 4, 15, 0)),
+    ("look by the window", "Look by the window", None),
+])
+def test_parse_deadline(text, exp_text, exp_dl):
+    p = parse(text, NOW)
+    assert (p.text, p.due_at, p.deadline) == (exp_text, None, exp_dl)
+
+
+def test_deadline_round_trips_through_edit():
+    for dl in [datetime(2026, 12, 4, 23, 59), datetime(2026, 12, 1, 17, 0), datetime(2026, 12, 20, 23, 59)]:
+        r = Reminder("x", "Do it", NOW, deadline=dl)
+        assert parse(format_for_edit(r, NOW), NOW).deadline == dl

@@ -10,9 +10,10 @@
     let next = 100;
     const state = {
       open: [
-        { id: '1', text: 'Call the dentist', meta: 'overdue 2h', overdue: true, recurring: false },
-        { id: '2', text: 'Send invoice to Marta', meta: '15:00', overdue: false, recurring: false },
-        { id: '3', text: 'Drink water', meta: '↻ daily', overdue: false, recurring: true },
+        { id: '1', text: 'Call the dentist', meta: 'overdue 2h', overdue: true, recurring: false, important: true },
+        { id: '2', text: '3d print stuff', meta: 'due Fri', overdue: false, recurring: false },
+        { id: '6', text: 'Watch the show https://www.facebook.com/groups/example', meta: '', overdue: false, recurring: false },
+        { id: '3', text: 'Drink water', meta: '↻ daily · 🔥 6 days', overdue: false, recurring: true },
         { id: '4', text: 'Email Tom about rent', meta: '2d ago', overdue: false, recurring: false },
       ],
       later: [{ id: '5', text: 'Renew passport', meta: 'until Mon 08:00', overdue: false, recurring: false }],
@@ -87,6 +88,8 @@
           return ok();
         },
         delete(id) { drop(id); return ok(); },
+        set_important(id, on) { const it = find(id); if (it) it.important = on; return ok(); },
+        open_link(url) { console.log('open', url); return ok(); },
         get_settings: () => Promise.resolve({
           values: { ...values },
           screens: [{ value: 'primary', label: 'Main screen' }, { value: 'mouse', label: 'Screen with the mouse' },

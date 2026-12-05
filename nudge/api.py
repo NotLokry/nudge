@@ -1,10 +1,11 @@
 import logging
 import re
+import webbrowser
 from datetime import datetime, time, timedelta
 
 from nudge.parser import format_for_edit, parse
 from nudge.schedule import naggable
-from nudge.store import set_setting, settings_to
+from nudge.store import set_setting, settings_to, streak
 from nudge.winsys import list_sounds, monitors, play_sound, windows_accent, windows_light_theme
 
 log = logging.getLogger(__name__)
@@ -32,28 +33,59 @@ def _when(dt: datetime, now: datetime) -> str:
     return f"{dt:%b} {dt.day}"
 
 
-def _meta(r, now: datetime) -> str:
+def _overdue(mins: int) -> str:
+    return f"overdue {mins // 1440}d" if mins >= 1440 else (
+        f"overdue {mins // 60}h" if mins >= 60 else f"overdue {mins}m")
+
+
+def _deadline_meta(dl: datetime, now: datetime) -> str:
+    if dl <= now:
+        return _overdue(max(1, int((now - dl).total_seconds() // 60)))
+    days = (dl.date() - now.date()).days
+    hm = "" if dl.time() == time(23, 59) else f" {dl:%H:%M}"
+    if days == 0:
+        return f"due today{hm}"
+    if days == 1:
+        return f"due tomorrow{hm}"
+    if days <= 6:
+        return f"due {_DAYS[dl.weekday()]}{hm}"
+    return f"due {dl:%b} {dl.day}"
+
+
+def _streak_label(r, history, now: datetime) -> str:
+    done = {h.done_at.date() for h in history if h.reminder_id == r.id}
+    n = streak(r.recurrence, done, now.date()) if done else 0
+    if n < 2:
+        return ""
+    unit = {"daily": "days"}.get(r.recurrence.kind) or (
+        "weeks" if r.recurrence.kind == "weekly" and len(r.recurrence.days) == 1 else "in a row")
+    return f" · 🔥 {n} {unit}"
+
+
+def _meta(r, now: datetime, history=()) -> str:
     rec = r.recurrence
     if rec:
         label = {"daily": "daily", "weekdays": "weekdays",
                  "weekly": ", ".join(_DAYS[d] for d in sorted(rec.days)),
                  "every_n_days": f"every {rec.n} days"}[rec.kind]
-        return f"↻ {label}" + (f" {rec.time}" if rec.time else "")
+        return f"↻ {label}" + (f" {rec.time}" if rec.time else "") + _streak_label(r, history, now)
+    if r.deadline and not r.due_at:
+        return _deadline_meta(r.deadline, now)
     if r.due_at:
         if r.due_at <= now:
             mins = int((now - r.due_at).total_seconds() // 60)
             if mins < 1:
                 return "now"
-            return f"overdue {mins // 1440}d" if mins >= 1440 else (
-                f"overdue {mins // 60}h" if mins >= 60 else f"overdue {mins}m")
+            return _overdue(mins)
         return _when(r.due_at, now)
     age = now - max(r.created_at, r.snoozed_until or datetime.min)
     return f"{age.days}d ago" if age.days >= 1 else ""
 
 
-def item_view(r, now: datetime) -> dict:
-    return {"id": r.id, "text": r.text, "meta": _meta(r, now),
-            "overdue": bool(r.due_at and r.due_at <= now), "recurring": r.recurrence is not None}
+def item_view(r, now: datetime, history=()) -> dict:
+    due = bool(r.due_at and r.due_at <= now) or bool(r.deadline and r.deadline.date() <= now.date())
+    return {"id": r.id, "text": r.text, "meta": _meta(r, now, history), "overdue": due,
+            "recurring": r.recurrence is not None, "important": r.important}
 
 
 def done_view(store, now: datetime) -> dict:
@@ -110,7 +142,7 @@ class Api:
     def list(self) -> dict:
         now, s = self._clock(), self._store
         st = s.settings
-        return {"open": [item_view(r, now) for r in s.open_items(now)],
+        return {"open": [item_view(r, now, s.history) for r in s.open_items(now)],
                 "later": [{**item_view(r, now), "meta": "until " + _when(r.snoozed_until, now)}
                           for r in s.later_items(now)],
                 "done": done_view(s, now),
@@ -225,6 +257,17 @@ class Api:
         self._store.clear_time(id)
         self._commit()
 
+    def set_important(self, id: str, on: bool) -> None:
+        self._store.set_important(id, on)
+        self._commit()
+
+    def open_link(self, url: str) -> dict:
+        """Opens a link from a reminder's text in the default browser — web links only."""
+        if not isinstance(url, str) or not re.fullmatch(r"https?://[^\s\"'<>]+", url):
+            return _BAD
+        webbrowser.open(url)
+        return {"ok": True}
+
     def delete(self, id: str) -> None:
         self._store.delete(id)
         self._commit()
@@ -244,7 +287,8 @@ class Api:
             return
         if action in ("snooze_all_1h", "snooze_10m", "snooze_1h"):
             until = now + (_SNOOZE["10m"] if action == "snooze_10m" else _SNOOZE["1h"])
-            targets = (naggable(self._store.open_items(now), now) if action == "snooze_all_1h"
+            targets = ([r for r in naggable(self._store.open_items(now), now) if not r.important]
+                       if action == "snooze_all_1h"  # starred reminders keep nagging
                        else cur.items if cur else [])
             for r in targets:
                 self._store.snooze(r.id, until)

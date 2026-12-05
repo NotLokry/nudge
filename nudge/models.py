@@ -16,6 +16,7 @@ class Parsed:
     text: str
     due_at: datetime | None = None        # always None when recurrence is set
     recurrence: Recurrence | None = None
+    deadline: datetime | None = None      # "by Friday": nags until then, never fires a timed banner
 
 
 @dataclass
@@ -28,6 +29,8 @@ class Reminder:
     snoozed_until: datetime | None = None  # also "hidden until first occurrence"
     done_at: datetime | None = None
     fired: bool = False                    # timed banner already shown for current due_at
+    deadline: datetime | None = None       # "by …": 23:59 of the day when no time was said
+    important: bool = False                # starred: sorts first, ignores "Snooze all"
 
 
 @dataclass

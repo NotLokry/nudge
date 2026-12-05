@@ -11,6 +11,8 @@ const ICONS = {
   x: '<svg viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>',
   check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   stop: '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2.5" class="solid"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><path d="M12 3.8l2.5 5.2 5.7.8-4.1 4 1 5.6L12 16.7l-5.1 2.7 1-5.6-4.1-4 5.7-.8z"/></svg>',
+  starOn: '<svg viewBox="0 0 24 24"><path class="solid" d="M12 3.8l2.5 5.2 5.7.8-4.1 4 1 5.6L12 16.7l-5.1 2.7 1-5.6-4.1-4 5.7-.8z"/></svg>',
 };
 const SNOOZE = [['30m', '30 min'], ['1h', '1 hour'], ['3h', '3 hours'], ['tomorrow', 'Tomorrow']];
 
@@ -129,7 +131,7 @@ function itemRow(it, flash) {
     act(() => api().complete(it.id)).finally(() => { tick.disabled = false; });
   });
 
-  const text = el('span', 'text', it.text);
+  const text = reminderText(it.text, it.important);
   text.addEventListener('click', () => startEdit(row, it));
 
   const meta = el('span', 'meta' + (it.overdue ? ' overdue' : ''), it.meta);
@@ -147,6 +149,8 @@ function itemRow(it, flash) {
   }
 
   const actions = el('div', 'actions');
+  actions.append(iconBtn(it.important ? 'starOn' : 'star', it.important ? 'Unstar' : 'Mark important',
+    () => act(() => api().set_important(it.id, !it.important)), it.important ? 'starred' : ''));
   actions.append(iconBtn('clock', 'Snooze', () => {
     const wasOpen = row.classList.contains('menu-open');
     closeMenus();
@@ -179,7 +183,7 @@ function doneRow(d) {
     tick.disabled = true;
     act(() => api().uncomplete(d.id)).finally(() => { tick.disabled = false; });
   });
-  row.append(tick, body(el('span', 'text', d.text), el('span', 'meta', d.when)));
+  row.append(tick, body(reminderText(d.text, false), el('span', 'meta', d.when)));
   return row;
 }
 
