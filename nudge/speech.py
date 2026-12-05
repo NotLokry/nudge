@@ -74,11 +74,17 @@ class Recorder:
 
 
 def _add_nvidia_dll_dirs() -> None:
+    import sys
+
+    bases = []
     try:
         import nvidia
+        bases += list(nvidia.__path__)
     except ImportError:
-        return
-    for base in nvidia.__path__:
+        pass
+    if getattr(sys, "frozen", False):  # PyInstaller: DLLs are bundled as <base>\nvidia\<pkg>\bin
+        bases.append(os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(sys.executable)), "nvidia"))
+    for base in bases:
         for pkg in ("cublas", "cudnn"):
             d = os.path.join(base, pkg, "bin")
             if os.path.isdir(d):
