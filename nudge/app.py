@@ -30,8 +30,7 @@ MARGIN = 12  # CSS px from the screen edge
 FRAME = {"dark": (1, 0x241B19, 0x4A3D3A), "light": (0, 0xF7F2F2, 0xDCD8D8)}
 _user32 = ctypes.WinDLL("user32")  # private instance: pywebview uses windll.user32 untyped
 _user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
-for _f in ("GetDpiForWindow", "IsWindowVisible"):
-    getattr(_user32, _f).argtypes = [wintypes.HWND]
+_user32.GetDpiForWindow.argtypes = [wintypes.HWND]
 _user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 _user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
 _user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.LONG]
@@ -135,13 +134,17 @@ def main() -> None:
             log.exception("whisper warm-up failed")
     threading.Thread(target=warm, daemon=True).start()
 
-    # ---- banner: placed/shown with Win32 directly. pywebview's show() calls Activate()
-    # (focus steal) and its move() adds SWP_SHOWWINDOW; the process is system-DPI-aware
-    # (pywebview calls SetProcessDPIAware), so the work area is physical px and CSS px
-    # scale by the window DPI.
+    # ---- banner: placed with Win32 directly. pywebview's show() calls Activate() (focus steal)
+    # and its move() adds SWP_SHOWWINDOW; the process is system-DPI-aware (pywebview calls
+    # SetProcessDPIAware), so the work area is physical px and CSS px scale by the window DPI.
+    # The window is never hidden: "hidden" = parked off-screen with an empty, transparent page.
+    # A really hidden WebView shows a stale black frame when shown again; a parked one keeps
+    # composing, so the slide-in animation starts clean.
     banner_h = [120]
     banner_area = [None]  # work area picked when the banner appears ("mouse" screen doesn't jump mid-show)
+    on_screen = [False]
     hide_gen = [0]
+    PARKED = -32000
 
     def hwnd() -> int:
         return banner_win.native.Handle.ToInt32()
@@ -154,7 +157,13 @@ def main() -> None:
         vert, horiz = st.position.split("-")
         x = {"left": l + m, "center": l + (r - l - w) // 2, "right": r - w - m}[horiz]
         y = {"top": t + m, "middle": t + (b - t - ht) // 2, "bottom": b - ht - m}[vert]
+        if not on_screen[0]:
+            x = y = PARKED
         _user32.SetWindowPos(h, -1, x, y, w, ht, 0x0010)  # HWND_TOPMOST, SWP_NOACTIVATE
+
+    def park_banner():
+        on_screen[0] = False
+        place_banner()
 
     def render(b: Banner):
         now = datetime.now()
@@ -164,8 +173,9 @@ def main() -> None:
 
     def _raise_banner():
         banner_area[0] = work_area_for(store.settings.screen)
+        on_screen[0] = True
         place_banner()
-        _user32.ShowWindow(hwnd(), 4)  # SW_SHOWNOACTIVATE
+        _user32.ShowWindow(hwnd(), 4)  # SW_SHOWNOACTIVATE (no-op once shown parked at startup)
 
     def arm_auto_hide(b: Banner):
         hide_gen[0] += 1
@@ -180,7 +190,7 @@ def main() -> None:
         threading.Timer(secs, fire).start()
 
     def show_banner(b: Banner):
-        st, fresh = store.settings, not _user32.IsWindowVisible(hwnd())
+        st, fresh = store.settings, not on_screen[0]
         # new_timed is read synchronously: tick() sets it right before calling us
         if st.sound_when == "all" and (fresh or scheduler.new_timed) or \
                 st.sound_when == "timed" and scheduler.new_timed:
@@ -191,7 +201,10 @@ def main() -> None:
         arm_auto_hide(b)
 
     def hide_banner():
-        _user32.ShowWindow(hwnd(), 0)  # SW_HIDE
+        if on_screen[0] and store.settings.animation != "none":
+            banner_win.evaluate_js("leave()")  # slide/fade out toward its edge, then park
+            time.sleep(0.2)
+        park_banner()
         banner_win.evaluate_js("current = null; document.getElementById('banner').hidden = true")
 
     def on_banner_resize(h):
@@ -252,7 +265,9 @@ def main() -> None:
                 form.BackColor = Color.Black
                 form.webview.DefaultBackgroundColor = Color.Transparent
                 form.Opacity = 1.0  # never fade the whole window: text must stay solid
-            kind = {"solid": "none", "clear": "clear", "frosted": "blur"}[st.window_style]
+            # solid also uses "clear": the opaque card/page covers it, and the empty window area
+            # around a sliding banner stays invisible instead of black
+            kind = {"solid": "clear", "clear": "clear", "frosted": "blur"}[st.window_style]
             try:
                 form.Invoke(Func[Type](do))
                 _backdrop(form.Handle.ToInt32(), kind)
@@ -268,7 +283,7 @@ def main() -> None:
         scheduler.current = b
         if st.sound_when != "off":
             play_sound(st.sound, st.volume)
-        if not _user32.IsWindowVisible(hwnd()):
+        if not on_screen[0]:
             _raise_banner()
         render(b)
         arm_auto_hide(b)
@@ -288,7 +303,7 @@ def main() -> None:
             apply_glass()
         if key == "theme":
             style_frames()
-        if key in ("screen", "position", "banner_size") and _user32.IsWindowVisible(hwnd()):
+        if key in ("screen", "position", "banner_size") and on_screen[0]:
             banner_area[0] = work_area_for(store.settings.screen)
             place_banner()
         if key == "auto_hide" and scheduler.current is not None:
@@ -326,15 +341,17 @@ def main() -> None:
         _user32.SetWindowLongW(hwnd(), -20, _user32.GetWindowLongW(hwnd(), -20) | 0x80)
         style_frames()  # rounded corners, title bar and banner border in the theme's colours
         apply_glass()
+        park_banner()
+        _user32.ShowWindow(hwnd(), 4)  # shown once, parked off-screen, for good (see place_banner)
         while True:
             try:
                 if api.look()["theme"] != applied_theme[0]:  # "Match Windows" and Windows switched
                     style_frames()
                 # a fullscreen app started after the banner appeared: get out of its way, come back after
                 fs = not store.settings.over_fullscreen and is_fullscreen_anywhere()
-                shown = _user32.IsWindowVisible(hwnd())
+                shown = on_screen[0]
                 if fs and shown:
-                    _user32.ShowWindow(hwnd(), 0)  # SW_HIDE, keeps the rendered content
+                    park_banner()  # keeps the rendered content for when it comes back
                 elif not fs and not shown and scheduler.current is not None:
                     _raise_banner()
                 scheduler.tick()

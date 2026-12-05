@@ -10,6 +10,8 @@ const SCHEMA = [
     ['over_fullscreen', 'toggle', 'Show over fullscreen apps', null, 'Off: reminders wait until you leave a game or video.'],
     ['screen', 'select', 'Screen'],
     ['position', 'position', 'Position'],
+    ['animation', 'segment', 'Animation', [['slide', 'Slide'], ['fade', 'Fade'], ['none', 'None']],
+      'Slide comes in from the edge the banner sits on.'],
     ['auto_hide', 'segment', 'Hide automatically', [[0, 'Never'], [10, '10 s'], [30, '30 s'], [60, '60 s']]],
     ['banner_size', 'segment', 'Size', [['regular', 'Regular'], ['compact', 'Compact']]],
     ['banner_items', 'segment', 'Reminders shown', [[3, '3'], [5, '5'], [8, '8']]],

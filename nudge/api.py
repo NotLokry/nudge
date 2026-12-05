@@ -122,7 +122,8 @@ class Api:
         theme = st.theme if st.theme != "auto" else ("light" if windows_light_theme() else "dark")
         accent = windows_accent() if st.accent == "system" else st.accent
         return {"theme": theme, "accent": accent, "size": st.banner_size,
-                "glass": st.window_style, "opacity": st.opacity}
+                "glass": st.window_style, "opacity": st.opacity,
+                "position": st.position, "animation": st.animation}
 
     def get_settings(self) -> dict:
         main = {m["name"] for m in monitors() if m["primary"]}

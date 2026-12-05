@@ -57,6 +57,7 @@ _CHOICES = {
     "window_style": {"solid", "clear", "frosted"},
     "opacity": lambda v: isinstance(v, int) and 20 <= v <= 100,
     "auto_hide": {0, 10, 30, 60},
+    "animation": {"slide", "fade", "none"},
     "banner_size": {"regular", "compact"},
     "banner_items": {3, 5, 8},
     "sound_when": {"off", "timed", "all"},

@@ -70,11 +70,39 @@ function render(b) {
   html.style.setProperty('--glass', String((look.opacity || 100) / 100));
   root.className = 'banner ' + b.kind + (look.size === 'compact' ? ' compact' : '');
   root.hidden = false;
-  if (animate) {
+  motion = look.animation || 'slide';
+  setMotion(look.position || 'top-center');
+  if (animate && motion !== 'none') {
     void root.offsetWidth;   // restart the enter animation
     root.classList.add('enter');
   }
   resize();
+}
+
+// Where the banner comes from: the screen edge it sits on (top/bottom first, then left/right);
+// dead centre and "fade" zoom in gently instead.
+let motion = 'slide';
+function setMotion(position) {
+  const [v, h] = position.split('-');
+  let fx = '0px', fy = '0px', fs = '1';
+  if (motion === 'fade') fs = '0.97';
+  else if (v === 'top') fy = '-22px';
+  else if (v === 'bottom') fy = '22px';
+  else if (h === 'left') fx = '-26px';
+  else if (h === 'right') fx = '26px';
+  else fs = '0.9';
+  const s = document.documentElement.style;
+  s.setProperty('--fx', fx);
+  s.setProperty('--fy', fy);
+  s.setProperty('--fs', fs);
+}
+
+// Called by Python right before it hides the window.
+function leave() {
+  const root = document.getElementById('banner');
+  root.classList.remove('enter');
+  void root.offsetWidth;
+  root.classList.add('leave');
 }
 
 function resize() {

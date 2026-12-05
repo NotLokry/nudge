@@ -28,7 +28,7 @@
       screen: 'primary', position: 'top-center', auto_hide: 0, banner_size: 'regular', banner_items: 5,
       nag_min: 20, nag_max: 60, escalation: true, summary: true, sound_when: 'timed',
       sound: 'Windows Notify System Generic.wav', volume: 80, theme: 'dark', accent: '#F26B3A', autostart: true,
-      window_style: 'solid', opacity: 85,
+      window_style: 'solid', opacity: 85, animation: 'slide',
     };
     const ok = (extra) => Promise.resolve({ ok: true, ...extra });
     const find = (id) => state.open.find((i) => i.id === id) || state.later.find((i) => i.id === id);

@@ -47,6 +47,7 @@ class Settings:
     screen: str = "primary"            # "primary" | "mouse" | a monitor device name like \\.\DISPLAY1
     position: str = "top-center"       # {top,middle,bottom}-{left,center,right}
     auto_hide: int = 0                 # seconds; 0 = stay until clicked
+    animation: str = "slide"           # slide (from the edge it sits on) | fade | none
     banner_size: str = "regular"       # regular | compact
     banner_items: int = 5
     nag_min: int = 20                  # minutes
