@@ -45,7 +45,7 @@ class Settings:
     quiet_weekends: bool = False
     over_fullscreen: bool = False
     screen: str = "primary"            # "primary" | "mouse" | a monitor device name like \\.\DISPLAY1
-    position: str = "top-center"       # {top,bottom}-{left,center,right}
+    position: str = "top-center"       # {top,middle,bottom}-{left,center,right}
     auto_hide: int = 0                 # seconds; 0 = stay until clicked
     banner_size: str = "regular"       # regular | compact
     banner_items: int = 5
@@ -59,7 +59,7 @@ class Settings:
     theme: str = "dark"                # dark | light | auto
     accent: str = "#F26B3A"            # #RRGGBB or "system" (the Windows accent colour)
     window_style: str = "solid"        # solid | clear (see-through) | frosted (blurred glass)
-    opacity: int = 85                  # % for clear/frosted
+    opacity: int = 85                  # % of the background tint kept for clear/frosted; text stays solid
     autostart: bool = True
 
 

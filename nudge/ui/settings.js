@@ -31,8 +31,8 @@ const SCHEMA = [
       () => `Windows is in ${opts.windows_theme} mode right now${opts.values.theme === 'auto' ? ', so Nudge is too' : ''}. Match Windows switches by itself when Windows does.`],
     ['accent', 'accent', 'Accent colour'],
     ['window_style', 'segment', 'Transparency', [['solid', 'Off'], ['clear', 'See-through'], ['frosted', 'Frosted glass']],
-      'Applies to this window and the banner.'],
-    ['opacity', 'opacity', 'Strength', null, 'How solid the window stays. Lower = more see-through.'],
+      'Applies to this window and the banner. Text always stays solid.'],
+    ['opacity', 'opacity', 'Background tint', null, 'Lower = more of the desktop shows through.'],
   ]],
   ['General', [
     ['autostart', 'toggle', 'Start with Windows'],
@@ -120,15 +120,17 @@ function pair(a, b, suffix) {
   return box;
 }
 
-// 3×2 picker: each button is a little screen with the banner drawn where it would appear
+// 3×3 picker: each button is a little screen with the banner drawn where it would appear
 function positionPicker() {
   const box = el('div', 'posgrid');
   box.setAttribute('role', 'group');
-  for (const vert of ['top', 'bottom']) {
+  for (const vert of ['top', 'middle', 'bottom']) {
     for (const horiz of ['left', 'center', 'right']) {
       const v = `${vert}-${horiz}`;
-      const b = el('button', `pos ${vert} ${horiz}`);
+      const b = el('button', 'pos');   // data-* not classes: ".top" is the page header's class
       b.type = 'button';
+      b.dataset.v = vert;
+      b.dataset.h = horiz;
       const name = `${vert[0].toUpperCase()}${vert.slice(1)} ${horiz}`;
       b.title = name;
       b.setAttribute('aria-label', name);
@@ -165,7 +167,7 @@ function control(key, kind, options) {
       return b;
     }
     case 'position': return positionPicker();
-    case 'opacity': return slider('opacity', 40, 100, 5);
+    case 'opacity': return slider('opacity', 20, 100, 5);
     case 'toggle': return toggle(key);
     case 'segment': return segment(key, options);
     case 'select': return select(key, opts.screens);
@@ -227,14 +229,13 @@ function renderSettings() {
     root.append(el('h2', 'section-label', group));
     const ul = el('ul', 'items group settings-group');
     for (const [key, kind, label, options, hint] of rows) {
-      const stacked = kind === 'segment' || kind === 'accent';
+      const stacked = kind === 'segment' || kind === 'accent' || kind === 'position';
       const row = el('li', 'set-row' + (stacked ? ' stack' : ''));
       const text = el('div', 'set-text');
       text.append(el('span', 'set-label', label));
       const h = typeof hint === 'function' ? hint() : hint;
       if (h) text.append(el('span', 'set-hint', h));
-      if (key === 'opacity') row.classList.toggle('off', opts.values.window_style === 'solid');
-      row.append(text, control(key, kind, options));
+      if (key === 'opacity') row.classList.toggle('off', opts.values.window_style === 'solid');      row.append(text, control(key, kind, options));
       ul.append(row);
     }
     root.append(ul);

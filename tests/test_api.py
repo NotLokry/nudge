@@ -158,9 +158,10 @@ def test_set_setting(tmp_path):
     assert api.set_setting("nag_min", 70)["values"]["nag_max"] == 75  # range kept usable
     assert api.set_setting("theme", "light")["ok"] and api.list()["look"]["theme"] == "light"
     assert seen == ["quiet_start", "nag_min", "nag_min", "theme"]
-    for pos in ("top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"):
-        assert api.set_setting("position", pos)["ok"]
-    assert api.set_setting("window_style", "frosted")["ok"] and not api.set_setting("opacity", 20)["ok"]
+    for v in ("top", "middle", "bottom"):
+        for h in ("left", "center", "right"):
+            assert api.set_setting("position", f"{v}-{h}")["ok"]
+    assert api.set_setting("window_style", "frosted")["ok"] and not api.set_setting("opacity", 10)["ok"]
     assert api.set_setting("accent", "system")["ok"]
     look = api.look()
     assert look["glass"] == "frosted" and look["accent"].startswith("#") and len(look["accent"]) == 7

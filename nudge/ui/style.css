@@ -81,10 +81,14 @@ svg .solid { fill: currentColor; stroke: none; }
 
 [hidden] { display: none !important; }
 
-/* Frosted glass (Settings → Transparency): Windows draws acrylic behind a transparent page,
-   so the page only tints it. See-through is whole-window opacity and needs no CSS. */
-:root[data-glass="frosted"] body.main-page { background: color-mix(in srgb, var(--bg) calc(var(--glass) * 100%), transparent); }
-:root[data-glass="frosted"] body.banner-page { background: color-mix(in srgb, var(--banner-bg) calc(var(--glass) * 100%), transparent); }
+/* See-through / frosted (Settings → Transparency): Windows draws the desktop (sharp or blurred)
+   behind a transparent page, so only the background is tinted — text and buttons stay solid. */
+:root:is([data-glass="clear"], [data-glass="frosted"]) body.main-page {
+  background: color-mix(in srgb, var(--bg) calc(var(--glass) * 100%), transparent);
+}
+:root:is([data-glass="clear"], [data-glass="frosted"]) body.banner-page {
+  background: color-mix(in srgb, var(--banner-bg) calc(var(--glass) * 100%), transparent);
+}
 
 /* ---------- main window ---------- */
 
@@ -475,7 +479,7 @@ select option { background: var(--menu-bg); color: var(--text); }
 .posgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .pos {
   position: relative;
-  height: 46px;
+  height: 42px;
   border-radius: 8px;
   background: var(--fill);
   box-shadow: inset 0 0 0 1.5px transparent;
@@ -491,11 +495,12 @@ select option { background: var(--menu-bg); color: var(--text); }
   background: var(--muted);
 }
 .pos[aria-pressed="true"] .mini { background: var(--accent); }
-.pos.top .mini { top: 14%; }
-.pos.bottom .mini { bottom: 14%; }
-.pos.left .mini { left: 8%; }
-.pos.center .mini { left: 33%; }
-.pos.right .mini { right: 8%; }
+.pos[data-v="top"] .mini { top: 14%; }
+.pos[data-v="middle"] .mini { top: 39%; }
+.pos[data-v="bottom"] .mini { bottom: 14%; }
+.pos[data-h="left"] .mini { left: 8%; }
+.pos[data-h="center"] .mini { left: 33%; }
+.pos[data-h="right"] .mini { right: 8%; }
 
 .set-row.off { opacity: 0.45; pointer-events: none; }
 .set-row > .btn { flex: none; }

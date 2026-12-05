@@ -50,11 +50,20 @@ class _CompositionData(ctypes.Structure):
 _user32.SetWindowCompositionAttribute.argtypes = [wintypes.HWND, ctypes.POINTER(_CompositionData)]
 
 
-def _blur_behind(h: int, on: bool) -> None:
-    """Blurs whatever is behind the window. Unlike the DWM acrylic backdrop this also works while
-    the window is inactive (the banner never takes focus). ponytail: undocumented but stable API
-    (WCA_ACCENT_POLICY); swap for DWMWA_SYSTEMBACKDROP_TYPE if Windows ever drops it."""
-    policy = _AccentPolicy(3 if on else 0, 0, 0, 0)  # ACCENT_ENABLE_BLURBEHIND / DISABLED
+# what Windows draws behind the transparent page: (accent state, flags, gradient colour 0xAABBGGRR)
+_BACKDROP = {
+    "none": (0, 0, 0),             # ACCENT_DISABLED (solid: the page paints an opaque background)
+    "clear": (2, 2, 0x00000000),   # ACCENT_ENABLE_TRANSPARENTGRADIENT, fully transparent: sharp, no blur
+    "blur": (3, 0, 0),             # ACCENT_ENABLE_BLURBEHIND (acrylic, state 4, looks the same + grain)
+}
+
+
+def _backdrop(h: int, kind: str) -> None:
+    """Sets what shows behind the window. Unlike the DWM acrylic backdrop this also works while the
+    window is inactive (the banner never takes focus). Windows offers no blur radius, only these
+    levels. ponytail: undocumented but long-stable API (WCA_ACCENT_POLICY); swap for
+    DWMWA_SYSTEMBACKDROP_TYPE if Windows ever drops it."""
+    policy = _AccentPolicy(*_BACKDROP[kind], 0)
     data = _CompositionData(19, ctypes.cast(ctypes.byref(policy), ctypes.c_void_p), ctypes.sizeof(policy))
     _user32.SetWindowCompositionAttribute(h, ctypes.byref(data))
 
@@ -144,7 +153,7 @@ def main() -> None:
         w, ht, m = round(BANNER_W[st.banner_size] * s), round(banner_h[0] * s), round(MARGIN * s)
         vert, horiz = st.position.split("-")
         x = {"left": l + m, "center": l + (r - l - w) // 2, "right": r - w - m}[horiz]
-        y = t + m if vert == "top" else b - ht - m
+        y = {"top": t + m, "middle": t + (b - t - ht) // 2, "bottom": b - ht - m}[vert]
         _user32.SetWindowPos(h, -1, x, y, w, ht, 0x0010)  # HWND_TOPMOST, SWP_NOACTIVATE
 
     def render(b: Banner):
@@ -227,7 +236,8 @@ def main() -> None:
         applied_theme[0] = theme
 
     def apply_glass():
-        """See-through = whole-window opacity; frosted = blur-behind under a transparent page.
+        """See-through and frosted: the page paints its background at `opacity` %, text stays solid,
+        and Windows draws the desktop behind it (sharp for see-through, blurred for frosted).
         The WebView is made transparent once over a black form (black = glass for DWM's extended frame);
         in solid mode the page paints an opaque background, so it looks exactly as before."""
         from System import Func, Type  # pythonnet: loaded by pywebview's WinForms backend
@@ -241,10 +251,11 @@ def main() -> None:
             def do(form=form):
                 form.BackColor = Color.Black
                 form.webview.DefaultBackgroundColor = Color.Transparent
-                form.Opacity = st.opacity / 100 if st.window_style == "clear" else 1.0
+                form.Opacity = 1.0  # never fade the whole window: text must stay solid
+            kind = {"solid": "none", "clear": "clear", "frosted": "blur"}[st.window_style]
             try:
                 form.Invoke(Func[Type](do))
-                _blur_behind(form.Handle.ToInt32(), st.window_style == "frosted")
+                _backdrop(form.Handle.ToInt32(), kind)
             except Exception:
                 log.exception("window style")
 

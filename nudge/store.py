@@ -53,9 +53,9 @@ def _rec_from(d):
 
 # Allowed values per setting; a callable validates free-form values. Booleans are checked by type.
 _CHOICES = {
-    "position": {f"{v}-{h}" for v in ("top", "bottom") for h in ("left", "center", "right")},
+    "position": {f"{v}-{h}" for v in ("top", "middle", "bottom") for h in ("left", "center", "right")},
     "window_style": {"solid", "clear", "frosted"},
-    "opacity": lambda v: isinstance(v, int) and 40 <= v <= 100,
+    "opacity": lambda v: isinstance(v, int) and 20 <= v <= 100,
     "auto_hide": {0, 10, 30, 60},
     "banner_size": {"regular", "compact"},
     "banner_items": {3, 5, 8},
