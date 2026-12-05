@@ -40,11 +40,41 @@ function iconBtn(icon, title, onClick, cls = '') {
   return b;
 }
 
-function showError(msg) {
+// msg, plus an optional [label, onClick] button (stays up longer so it can be clicked)
+function showError(msg, action) {
   const e = $('#error');
-  e.textContent = msg;
+  e.replaceChildren(msg);
+  if (action) {
+    const b = el('button', 'inline-btn', action[0]);
+    b.type = 'button';
+    b.addEventListener('click', action[1]);
+    e.append(' ', b);
+  }
   clearTimeout(errTimer);
-  errTimer = setTimeout(() => { e.textContent = ''; }, 4000);
+  errTimer = setTimeout(() => { e.textContent = ''; }, action ? 12000 : 4000);
+}
+
+// First run downloads the speech model: show progress and keep Record off until it's ready.
+let speechReady = false;
+async function watchSpeech() {
+  let s;
+  try { s = await api().speech_status(); } catch (_) { return setTimeout(watchSpeech, 2000); }
+  const box = $('#speech');
+  speechReady = s.status === 'ready';
+  $('#record').classList.toggle('waiting', !speechReady && recState === 'idle');
+  if (s.status === 'downloading') {
+    box.replaceChildren(el('span', 'spinner'), ` Downloading the speech model… ${s.progress}% (one time, ~480 MB). Typing works meanwhile.`);
+  } else if (s.status === 'error') {
+    const retry = el('button', 'inline-btn', 'Retry');
+    retry.type = 'button';
+    retry.addEventListener('click', () => { api().retry_speech(); box.textContent = 'Retrying…'; setTimeout(watchSpeech, 800); });
+    box.replaceChildren(`${s.error} Typing still works.`, ' ', retry);
+    return;  // wait for Retry
+  } else if (s.status === 'loading' || s.status === 'idle') {
+    box.replaceChildren(el('span', 'spinner'), ' Getting voice input ready…');
+  }
+  box.hidden = speechReady;
+  if (!speechReady) setTimeout(watchSpeech, 1000);
 }
 
 // Runs an api call; shows {ok: false, error} or exceptions as the error line.
@@ -241,7 +271,17 @@ function setRec(state) {
 async function toggleRecord() {
   if (!ready || recState === 'transcribing') return;
   if (recState === 'idle') {
-    const r = await call(() => api().start_recording());
+    if (!speechReady) {
+      showError('Voice input is still getting ready — type the reminder for now.');
+      return;
+    }
+    let r;
+    try { r = await api().start_recording(); } catch (err) { return showError(String(err)); }
+    if (r && r.fix === 'mic') {
+      showError(r.error, ['Open settings', () => api().open_mic_settings()]);
+    } else if (r && !r.ok) {
+      showError(r.error || 'Something went wrong');
+    }
     if (r && r.ok) setRec('recording');
   } else {
     setRec('transcribing');
@@ -278,6 +318,7 @@ function onReady() {
   if (ready) return;
   ready = true;
   refresh();
+  watchSpeech();
   // snoozes end and labels age without any user action; skip while a snooze menu is open
   setInterval(() => { if (!document.querySelector('.item.menu-open')) refresh(); }, 30000);
 }

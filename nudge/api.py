@@ -1,12 +1,15 @@
 import logging
 import re
+import threading
 import webbrowser
 from datetime import datetime, time, timedelta
 
 from nudge.parser import format_for_edit, parse
 from nudge.schedule import naggable
 from nudge.store import set_setting, settings_to, streak
-from nudge.winsys import list_sounds, monitors, play_sound, windows_accent, windows_light_theme
+from nudge import __version__
+from nudge.winsys import (list_sounds, mic_blocked, monitors, open_folder, open_mic_settings, play_sound,
+                          windows_accent, windows_light_theme)
 
 log = logging.getLogger(__name__)
 _JUNK = {"thank you", "thanks for watching", "you", "bye"}
@@ -208,11 +211,35 @@ class Api:
         return {"ok": True, "id": r.id}
 
     def start_recording(self) -> dict:
+        if mic_blocked():  # check first: a blocked mic records silence without any error
+            return {"ok": False, "error": "Windows is blocking the microphone for desktop apps", "fix": "mic"}
         try:
             self._recorder.start()
         except RuntimeError:
             return {"ok": False, "error": "No microphone found"}
         return {"ok": True}
+
+    def open_mic_settings(self) -> None:
+        open_mic_settings()
+
+    def speech_status(self) -> dict:
+        t = self._transcriber
+        return {"status": getattr(t, "status", "ready"), "progress": getattr(t, "progress", 0),
+                "error": getattr(t, "error", "")}
+
+    def retry_speech(self) -> None:
+        def warm():
+            try:
+                self._transcriber.warm_up()
+            except Exception:
+                log.exception("speech model retry failed")
+        threading.Thread(target=warm, daemon=True).start()
+
+    def about(self) -> dict:
+        return {"version": __version__, "data_dir": str(self._store.path.parent)}
+
+    def open_data_folder(self) -> None:
+        open_folder(self._store.path.parent)
 
     def stop_recording(self) -> dict:
         # stop() is idempotent: after the max-length auto-stop it still returns the kept audio

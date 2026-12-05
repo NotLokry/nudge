@@ -90,6 +90,11 @@
         delete(id) { drop(id); return ok(); },
         set_important(id, on) { const it = find(id); if (it) it.important = on; return ok(); },
         open_link(url) { console.log('open', url); return ok(); },
+        speech_status: () => Promise.resolve(window.mockSpeech || { status: 'ready', progress: 0, error: '' }),
+        retry_speech: () => ok(),
+        open_mic_settings: () => ok(),
+        about: () => Promise.resolve({ version: '1.0.0', data_dir: 'C:\\Users\\you\\Downloads\\Nudge\\data' }),
+        open_data_folder: () => ok(),
         get_settings: () => Promise.resolve({
           values: { ...values },
           screens: [{ value: 'primary', label: 'Main screen' }, { value: 'mouse', label: 'Screen with the mouse' },

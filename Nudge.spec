@@ -12,9 +12,10 @@ for pkg in ("webview", "pystray", "faster_whisper", "ctranslate2", "onnxruntime"
         continue
     datas += d; binaries += b; hiddenimports += h
 
-# CUDA DLLs from the pip nvidia-* wheels -> <base>\nvidia\<pkg>\bin (see speech._add_nvidia_dll_dirs)
+# CUDA DLLs from the pip nvidia-* wheels -> <base>\nvidia\<pkg>\bin (see speech._add_nvidia_dll_dirs).
+# NUDGE_VARIANT=cpu leaves them out (~1.8 GB smaller); that build transcribes on the CPU.
 import nvidia
-for base in nvidia.__path__:
+for base in ([] if os.environ.get("NUDGE_VARIANT") == "cpu" else nvidia.__path__):
     for pkg in ("cublas", "cudnn"):
         bindir = os.path.join(base, pkg, "bin")
         if os.path.isdir(bindir):

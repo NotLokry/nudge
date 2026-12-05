@@ -4,6 +4,7 @@ from ctypes import wintypes
 import json
 import logging
 import os
+import shutil
 import sys
 import threading
 import time
@@ -18,9 +19,10 @@ from nudge.api import Api, item_view
 from nudge.models import Banner, Reminder
 from nudge.schedule import Scheduler
 from nudge.speech import Recorder, Transcriber
-from nudge.store import Store, data_path
-from nudge.winsys import (install_autostart, is_fullscreen_anywhere, play_sound, remove_autostart,
-                          start_instance_server, work_area_for)
+from nudge.store import Store, app_dir, data_path, legacy_dir
+from nudge import __version__
+from nudge.winsys import (ensure_start_menu_shortcut, install_autostart, is_fullscreen_anywhere, play_sound,
+                          remove_autostart, start_instance_server, work_area_for)
 
 log = logging.getLogger("nudge")
 UI = Path(__file__).with_name("ui")
@@ -99,9 +101,9 @@ def _title(b: Banner, store, now: datetime) -> str:
 
 
 def main() -> None:
-    log_dir = Path(os.environ["APPDATA"]) / "Nudge"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    logging.basicConfig(filename=log_dir / "nudge.log", level=logging.INFO,
+    home = app_dir()  # portable "data" folder next to Nudge.exe, else %APPDATA%\Nudge
+    home.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(filename=home / "nudge.log", level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if sys.stderr is None:  # pythonw: libraries that print (tqdm, warnings) would crash
         sys.stdout = sys.stderr = open(os.devnull, "w")
@@ -110,6 +112,10 @@ def main() -> None:
     if not start_instance_server(on_open=lambda: main_win.show(), port=port):
         return
     path = Path(os.environ.get("NUDGE_DATA") or data_path())  # NUDGE_DATA: test override
+    legacy = legacy_dir() / "data.json"
+    if not path.exists() and legacy.exists() and legacy != path and "NUDGE_DATA" not in os.environ:
+        shutil.copy2(legacy, path)  # first portable start: bring the reminders along (original kept)
+        log.info("imported reminders from %s", legacy)
     first_run = not path.exists()
     store = Store(path)
     store.load()
@@ -119,14 +125,18 @@ def main() -> None:
                      else f'"{Path(sys.executable).with_name("pythonw.exe")}" -m nudge')
 
     def apply_autostart():
+        if "NUDGE_DATA" in os.environ:  # test copy: never repoint the real startup entry
+            return
         try:
             install_autostart(autostart_cmd) if store.settings.autostart else remove_autostart()
         except OSError:
             log.exception("autostart")
     apply_autostart()
-    log.info("starting, data=%s", path)
+    if getattr(sys, "frozen", False) and "NUDGE_DATA" not in os.environ:
+        threading.Thread(target=lambda: ensure_start_menu_shortcut(sys.executable), daemon=True).start()
+    log.info("starting %s, data=%s", __version__, path)
 
-    recorder, transcriber = Recorder(), Transcriber()
+    recorder, transcriber = Recorder(), Transcriber(models_dir=home / "models")
 
     def warm():
         try:

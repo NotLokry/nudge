@@ -2,6 +2,7 @@
 import ctypes
 import os
 import socket
+import subprocess
 import threading
 import winreg
 import winsound
@@ -115,12 +116,46 @@ def install_autostart(command: str) -> None:
         winreg.SetValueEx(k, "Nudge", 0, winreg.REG_SZ, command)
 
 
+def ensure_start_menu_shortcut(exe: str) -> None:
+    """Start-menu entry "Nudge" -> this exe (portable folder can move: refreshed every start)."""
+    lnk = Path(os.environ["APPDATA"]) / r"Microsoft\Windows\Start Menu\Programs\Nudge.lnk"
+    q = lambda s: str(s).replace("'", "''")  # noqa: E731 — PowerShell single-quote escaping
+    script = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{q(lnk)}');"
+              f"$s.TargetPath='{q(exe)}';$s.WorkingDirectory='{q(Path(exe).parent)}';"
+              f"$s.IconLocation='{q(exe)},0';$s.Description='Nudge reminders';$s.Save()")
+    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                   creationflags=0x08000000, timeout=20, check=False)  # CREATE_NO_WINDOW
+
+
 def remove_autostart() -> None:
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
             winreg.DeleteValue(k, "Nudge")
     except FileNotFoundError:
         pass
+
+
+def mic_blocked() -> bool:
+    """True if Windows privacy settings block the microphone for desktop apps (then recording
+    silently captures nothing). Settings → Privacy & security → Microphone."""
+    base = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+    for hive, key in ((winreg.HKEY_LOCAL_MACHINE, base), (winreg.HKEY_CURRENT_USER, base),
+                      (winreg.HKEY_CURRENT_USER, base + r"\NonPackaged")):
+        try:
+            with winreg.OpenKey(hive, key) as k:
+                if str(winreg.QueryValueEx(k, "Value")[0]).lower() == "deny":
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def open_mic_settings() -> None:
+    os.startfile("ms-settings:privacy-microphone")
+
+
+def open_folder(path) -> None:
+    os.startfile(str(path))
 
 
 def windows_light_theme() -> bool:

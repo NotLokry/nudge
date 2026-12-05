@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import sys
 import threading
 import uuid
 from dataclasses import fields
@@ -10,8 +11,29 @@ from pathlib import Path
 from nudge.models import HistoryEntry, Parsed, Recurrence, Reminder, Settings
 
 
+def legacy_dir() -> Path:
+    return Path(os.environ["APPDATA"]) / "Nudge"
+
+
+def app_dir() -> Path:
+    """Where reminders, settings, the log and the speech model live.
+    Nudge.exe is portable: a "data" folder next to the exe, unless that folder isn't writable
+    (e.g. under Program Files). Running from source (python -m nudge) uses %APPDATA%\\Nudge."""
+    if getattr(sys, "frozen", False):
+        d = Path(sys.executable).parent / "data"
+        try:
+            d.mkdir(exist_ok=True)
+            probe = d / ".write-test"
+            probe.write_text("ok")
+            probe.unlink()
+            return d
+        except OSError:
+            pass
+    return legacy_dir()
+
+
 def data_path() -> Path:
-    return Path(os.environ["APPDATA"]) / "Nudge" / "data.json"
+    return app_dir() / "data.json"
 
 
 def _hm(s: str) -> time:

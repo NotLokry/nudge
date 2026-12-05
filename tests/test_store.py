@@ -199,3 +199,12 @@ def test_streak():
     mondays = {date(2026, 11, 23), date(2026, 11, 30), date(2026, 12, 7)}
     assert streak(Recurrence("weekly", days=[0]), mondays, today) == 3
     assert streak(Recurrence("every_n_days", n=3), {date(2026, 12, 4), date(2026, 12, 7), date(2026, 12, 9)}, today) == 3
+
+
+def test_app_dir_portable_when_frozen(tmp_path, monkeypatch):
+    import sys
+    from nudge.store import app_dir, legacy_dir
+    assert app_dir() == legacy_dir()                     # from source: %APPDATA%\Nudge
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "Nudge.exe"))
+    assert app_dir() == tmp_path / "data" and (tmp_path / "data").is_dir()

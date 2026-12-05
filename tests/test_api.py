@@ -290,3 +290,18 @@ def test_deadline_star_streak_labels_and_links(tmp_path):
     assert s.get(star.id).snoozed_until is None and s.get(other.id).snoozed_until is not None
     assert api.open_link("javascript:alert(1)") == {"ok": False, "error": "Bad request"}
     assert api.open_link("file:///C:/Windows") == {"ok": False, "error": "Bad request"}
+
+
+def test_mic_blocked_is_reported_before_recording(tmp_path, monkeypatch):
+    import nudge.api as api_mod
+    api = make(tmp_path)
+    monkeypatch.setattr(api_mod, "mic_blocked", lambda: True)
+    r = api.start_recording()
+    assert r["ok"] is False and r["fix"] == "mic" and not api._recorder.recording
+
+
+def test_speech_status_and_about(tmp_path):
+    api = make(tmp_path)
+    assert api.speech_status()["status"] == "ready"  # transcribers without status count as ready
+    a = api.about()
+    assert a["version"] and a["data_dir"] == str(tmp_path)

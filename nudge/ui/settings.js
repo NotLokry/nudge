@@ -242,12 +242,23 @@ function renderSettings() {
     }
     root.append(ul);
   }
+  if (opts.about) {  // version + where everything is saved (the portable app keeps it next to the exe)
+    const about = el('div', 'about');
+    const open = el('button', 'inline-btn', 'Open');
+    open.type = 'button';
+    open.addEventListener('click', () => api().open_data_folder());
+    const path = el('span', 'path', opts.about.data_dir);
+    path.title = opts.about.data_dir;
+    about.append(el('span', null, `Nudge ${opts.about.version} · Data:`), path, open);
+    root.append(about);
+  }
   root.scrollTop = scroll;
 }
 
 async function openSettings() {
   try {
     opts = await api().get_settings();
+    opts.about = await api().about();
   } catch (err) {
     showError(String((err && err.message) || err));
     return;
