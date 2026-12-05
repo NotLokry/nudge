@@ -73,11 +73,17 @@ function render(b) {
   root.hidden = false;
   motion = look.animation || 'slide';
   setMotion(look.position || 'top-center');
-  if (animate && motion !== 'none') {
-    void root.offsetWidth;   // restart the enter animation
-    root.classList.add('enter');
-  }
+  if (animate) enter();
   resize();
+}
+
+// (Re)plays the enter animation; Python also calls it when the banner moves to the mouse's screen.
+function enter() {
+  if (motion === 'none') return;
+  const root = document.getElementById('banner');
+  root.classList.remove('enter', 'leave');
+  void root.offsetWidth;   // restart the animation
+  root.classList.add('enter');
 }
 
 // Where the banner comes from: the screen edge it sits on (top/bottom first, then left/right);

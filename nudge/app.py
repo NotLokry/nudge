@@ -361,6 +361,21 @@ def main() -> None:
         return False
     banner_win.events.closing += on_banner_closing
 
+    def follow_mouse():
+        """"Screen with the mouse": a banner already showing moves to the screen the mouse goes to."""
+        while True:
+            time.sleep(0.3)
+            try:
+                if on_screen[0] and store.settings.screen == "mouse":
+                    area = work_area_for("mouse")
+                    if area != banner_area[0]:
+                        banner_area[0] = area
+                        place_banner()
+                        banner_win.evaluate_js("enter()")
+            except Exception:
+                log.exception("follow mouse failed")
+                time.sleep(30)  # don't flood the log if it keeps failing
+
     def tick_loop():
         banner_win.events.loaded.wait()  # never wait on the main window: it may stay hidden all day
         # no taskbar button / Alt-Tab entry for the banner (WS_EX_TOOLWINDOW)
@@ -369,6 +384,7 @@ def main() -> None:
         apply_glass()
         park_banner()
         _user32.ShowWindow(hwnd(), 4)  # shown once, parked off-screen, for good (see place_banner)
+        threading.Thread(target=follow_mouse, daemon=True).start()
         while True:
             try:
                 if api.look()["theme"] != applied_theme[0]:  # "Match Windows" and Windows switched
