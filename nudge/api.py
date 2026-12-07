@@ -12,7 +12,7 @@ from nudge.schedule import naggable
 from nudge.store import set_setting, settings_to, streak
 from nudge import REPO, __version__
 from nudge.update import Updater, frozen, variant
-from nudge.winsys import (list_sounds, mic_blocked, monitors, open_folder, open_mic_settings, play_sound,
+from nudge.system import (list_sounds, mic_blocked, monitors, open_folder, open_mic_settings, play_sound,
                           windows_accent, windows_light_theme)
 
 log = logging.getLogger(__name__)

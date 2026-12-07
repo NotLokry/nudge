@@ -31,6 +31,7 @@ until it's done. Speech recognition runs **on your PC**, and nothing about you i
 - [Updating](#updating)
 - [Troubleshooting](#troubleshooting)
 - [Reporting a problem](#reporting-a-problem)
+- [Linux (experimental)](#linux-experimental)
 - [Building from source](#building-from-source)
 - [How it works](#how-it-works)
 - [License and legal](#license-and-legal)
@@ -186,6 +187,35 @@ with your Nudge version, Windows version and the last lines of the log (your use
 by `%USERPROFILE%`). Describe what happened, check you're happy with what's included, and submit. You
 need a free GitHub account, and **issues are public**, so don't include private information. You can
 also [open an issue](https://github.com/NotLokry/nudge/issues/new) directly.
+
+## Linux (experimental)
+
+A first, rough port for **KDE Plasma**. It hasn't been tested on a real Plasma desktop yet:
+reports are very welcome. There's no download for Linux; run it from source:
+
+```bash
+git clone https://github.com/NotLokry/nudge.git
+cd nudge
+./install-linux.sh       # makes .venv, installs Nudge, adds it to the application menu
+```
+
+Then start **Nudge** from the application menu. Needs Python 3.12+. The script lists any optional
+system packages it couldn't find (PortAudio for voice input, `xprop`, `paplay`).
+
+What's different from Windows:
+
+- **Window positions:** Wayland doesn't let apps place their own windows, so Nudge runs through
+  XWayland (`QT_QPA_PLATFORM=xcb`). Set `QT_QPA_PLATFORM` yourself to override this.
+- **Fullscreen:** Nudge sees fullscreen X11/XWayland windows (most games) and holds banners while
+  Plasma's **Do Not Disturb** is on. A native-Wayland fullscreen window isn't detected.
+- **Screen with the mouse:** on Wayland this is KWin's *active screen*, which follows the mouse or
+  the focused window (System Settings → Window Management).
+- **Theme and accent** come from your Plasma colour scheme and accent colour, which can follow
+  your wallpaper. **Sounds** are Plasma's and freedesktop's, played with `paplay`/`pw-play`.
+- **Data** lives in `~/.local/share/nudge`. **Start when you log in** adds
+  `~/.config/autostart/nudge.desktop`.
+- **Voice input** uses the CPU unless CUDA is set up system-wide. There's no microphone privacy
+  check, and auto-update only links to the release page (`git pull` updates a source install).
 
 ## Building from source
 

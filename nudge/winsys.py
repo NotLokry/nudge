@@ -1,14 +1,11 @@
-"""Windows glue: fullscreen detection, single-instance socket, autostart, sound."""
+"""Windows glue: fullscreen detection, screens, autostart, sound, tray and window styling."""
 import ctypes
 import os
-import socket
 import subprocess
-import threading
 import winreg
 import winsound
 from ctypes import wintypes
 from pathlib import Path
-from typing import Callable
 
 _SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
 _user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -74,37 +71,6 @@ def is_fullscreen_anywhere() -> bool:
                               (m.left, m.top, m.right, m.bottom), buf.value, has_caption)
     except Exception:
         return False
-
-
-def start_instance_server(on_open: Callable[[], None], port: int = 47821) -> bool:
-    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        srv.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        srv.bind(("127.0.0.1", port))
-        srv.listen(5)
-    except OSError:
-        srv.close()
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=2) as c:
-                c.sendall(b"open")
-        except OSError:
-            pass
-        return False
-
-    def loop():
-        while True:
-            try:
-                conn, _ = srv.accept()
-            except OSError:
-                return
-            conn.close()
-            try:
-                on_open()
-            except Exception:
-                pass
-
-    threading.Thread(target=loop, daemon=True).start()
-    return True
 
 
 _RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -250,3 +216,123 @@ def primary_work_area() -> tuple[int, int, int, int]:
     if not _user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0):  # SPI_GETWORKAREA
         return (0, 0, _user32.GetSystemMetrics(0), _user32.GetSystemMetrics(1))
     return (r.left, r.top, r.right, r.bottom)
+
+
+# ---- app plumbing (same functions in linsys) ----
+
+def autostart_command() -> str:
+    import sys
+    if getattr(sys, "frozen", False):  # Nudge.exe (PyInstaller)
+        return f'"{sys.executable}"'
+    return f'"{Path(sys.executable).with_name("pythonw.exe")}" -m nudge'
+
+
+def start_tray(image, items):
+    """Tray icon; items = [(label, zero-arg callable)], the first is the left-click default.
+    Callbacks run on pystray's thread. Returns stop()."""
+    import pystray
+    icon = pystray.Icon("Nudge", image, "Nudge", pystray.Menu(
+        *(pystray.MenuItem(label, fn, default=i == 0) for i, (label, fn) in enumerate(items))))
+    icon.run_detached()
+    return icon.stop
+
+
+# ---- windows: pywebview's WinForms backend, driven with Win32 directly. pywebview's show() calls
+# Activate() (focus steal) and its move() adds SWP_SHOWWINDOW; the process is system-DPI-aware
+# (pywebview calls SetProcessDPIAware), so positions are physical px and CSS px scale by the DPI.
+# The banner is never hidden: "hidden" = parked off-screen. A really hidden WebView shows a stale
+# black frame when shown again; a parked one keeps composing, so the slide-in starts clean.
+
+PARKED = -32000
+# per theme: (dark title bar?, caption COLORREF, banner border COLORREF) — COLORREF is 0x00BBGGRR
+_FRAME = {"dark": (1, 0x241B19, 0x4A3D3A), "light": (0, 0xF7F2F2, 0xDCD8D8)}
+_user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
+_user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+_user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+_user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+_user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.LONG]
+_dwm = ctypes.WinDLL("dwmapi")
+_dwm.DwmSetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+
+
+class _AccentPolicy(ctypes.Structure):
+    _fields_ = [("state", ctypes.c_int), ("flags", ctypes.c_int), ("color", ctypes.c_uint), ("anim", ctypes.c_int)]
+
+
+class _CompositionData(ctypes.Structure):
+    _fields_ = [("attr", ctypes.c_int), ("data", ctypes.c_void_p), ("size", ctypes.c_size_t)]
+
+
+_user32.SetWindowCompositionAttribute.argtypes = [wintypes.HWND, ctypes.POINTER(_CompositionData)]
+# what Windows draws behind the transparent page: (accent state, flags, gradient colour 0xAABBGGRR)
+_BACKDROP = {
+    "clear": (2, 2, 0x00000000),   # ACCENT_ENABLE_TRANSPARENTGRADIENT, fully transparent: sharp, no blur
+    "blur": (3, 0, 0),             # ACCENT_ENABLE_BLURBEHIND (acrylic, state 4, looks the same + grain)
+}
+
+
+def _hwnd(win) -> int:
+    return win.native.Handle.ToInt32()
+
+
+def _backdrop(h: int, kind: str) -> None:
+    """Sets what shows behind the window. Unlike the DWM acrylic backdrop this also works while the
+    window is inactive (the banner never takes focus). Windows offers no blur radius, only these
+    levels. ponytail: undocumented but long-stable API (WCA_ACCENT_POLICY); swap for
+    DWMWA_SYSTEMBACKDROP_TYPE if Windows ever drops it."""
+    policy = _AccentPolicy(*_BACKDROP[kind], 0)
+    data = _CompositionData(19, ctypes.cast(ctypes.byref(policy), ctypes.c_void_p), ctypes.sizeof(policy))
+    _user32.SetWindowCompositionAttribute(h, ctypes.byref(data))
+
+
+def window_scale(win) -> float:
+    return _user32.GetDpiForWindow(_hwnd(win)) / 96
+
+
+def banner_setup(win) -> None:
+    """Once, after the banner loaded: no taskbar button / Alt-Tab entry (WS_EX_TOOLWINDOW), then
+    shown parked off-screen for good."""
+    h = _hwnd(win)
+    _user32.SetWindowLongW(h, -20, _user32.GetWindowLongW(h, -20) | 0x80)
+    _user32.SetWindowPos(h, -1, PARKED, PARKED, 0, 0, 0x0010 | 0x0001)  # TOPMOST, NOACTIVATE, NOSIZE
+    _user32.ShowWindow(h, 4)  # SW_SHOWNOACTIVATE
+
+
+def place_window(win, x: int, y: int, w: int, h: int) -> None:
+    _user32.SetWindowPos(_hwnd(win), -1, x, y, w, h, 0x0010)  # HWND_TOPMOST, SWP_NOACTIVATE
+
+
+def park_window(win, w: int, h: int) -> None:
+    place_window(win, PARKED, PARKED, w, h)
+
+
+def style_window(win, theme: str, banner: bool = False) -> None:
+    """Windows 11 look: dark/light frame, rounded corners, caption (main) or border (banner) colour.
+    Older Windows just ignores the attributes (the call returns an error HRESULT, no exception)."""
+    if not win.native:  # created by the GUI thread; restyled again by its loaded event
+        return
+    dark, caption, border = _FRAME[theme]
+    for attr, value in ((20, dark), (33, 2),  # DWMWA_USE_IMMERSIVE_DARK_MODE, CORNER_PREFERENCE=round
+                        (34 if banner else 35, border if banner else caption)):
+        v = wintypes.DWORD(value)
+        _dwm.DwmSetWindowAttribute(_hwnd(win), attr, ctypes.byref(v), ctypes.sizeof(v))
+
+
+def set_glass(win, style: str) -> None:
+    """See-through and frosted: the page paints its background at `opacity` %, text stays solid,
+    and Windows draws the desktop behind it (sharp for see-through, blurred for frosted).
+    The WebView is made transparent over a black form (black = glass for DWM's extended frame);
+    solid also uses "clear": the opaque page covers it, and the empty window area around a
+    sliding banner stays invisible instead of black."""
+    form = win.native
+    if not form:
+        return
+    from System import Func, Type  # pythonnet: loaded by pywebview's WinForms backend
+    from System.Drawing import Color
+
+    def do():
+        form.BackColor = Color.Black
+        form.webview.DefaultBackgroundColor = Color.Transparent
+        form.Opacity = 1.0  # never fade the whole window: text must stay solid
+    form.Invoke(Func[Type](do))
+    _backdrop(form.Handle.ToInt32(), "blur" if style == "frosted" else "clear")

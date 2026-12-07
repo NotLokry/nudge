@@ -1,6 +1,4 @@
 """Wires store, scheduler, speech, API, windows and tray together."""
-import ctypes
-from ctypes import wintypes
 import json
 import logging
 import os
@@ -11,7 +9,6 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-import pystray
 import webview
 from PIL import Image, ImageDraw
 
@@ -21,64 +18,15 @@ from nudge.schedule import Scheduler
 from nudge.speech import Recorder, Transcriber
 from nudge.store import Store, app_dir, data_path, legacy_dir
 from nudge import __version__
-from nudge.winsys import (ensure_start_menu_shortcut, install_autostart, is_fullscreen_anywhere, play_sound,
-                          remove_autostart, start_instance_server, work_area_for)
+from nudge.system import (autostart_command, banner_setup, ensure_start_menu_shortcut, install_autostart,
+                          is_fullscreen_anywhere, park_window, place_window, play_sound, remove_autostart,
+                          set_glass, start_instance_server, start_tray, style_window, window_scale, work_area_for)
 
 log = logging.getLogger("nudge")
 UI = Path(__file__).with_name("ui")
 BANNER_W = {"regular": 460, "compact": 380}  # CSS px
 MARGIN = 12  # CSS px from the screen edge
-# per theme: (dark title bar?, caption COLORREF, banner border COLORREF) — COLORREF is 0x00BBGGRR
-FRAME = {"dark": (1, 0x241B19, 0x4A3D3A), "light": (0, 0xF7F2F2, 0xDCD8D8)}
-_user32 = ctypes.WinDLL("user32")  # private instance: pywebview uses windll.user32 untyped
-_user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
-_user32.GetDpiForWindow.argtypes = [wintypes.HWND]
-_user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
-_user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
-_user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.LONG]
-_dwm = ctypes.WinDLL("dwmapi")
-_dwm.DwmSetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
-
-
-class _AccentPolicy(ctypes.Structure):
-    _fields_ = [("state", ctypes.c_int), ("flags", ctypes.c_int), ("color", ctypes.c_uint), ("anim", ctypes.c_int)]
-
-
-class _CompositionData(ctypes.Structure):
-    _fields_ = [("attr", ctypes.c_int), ("data", ctypes.c_void_p), ("size", ctypes.c_size_t)]
-
-
-_user32.SetWindowCompositionAttribute.argtypes = [wintypes.HWND, ctypes.POINTER(_CompositionData)]
-
-
-# what Windows draws behind the transparent page: (accent state, flags, gradient colour 0xAABBGGRR)
-_BACKDROP = {
-    "none": (0, 0, 0),             # ACCENT_DISABLED (solid: the page paints an opaque background)
-    "clear": (2, 2, 0x00000000),   # ACCENT_ENABLE_TRANSPARENTGRADIENT, fully transparent: sharp, no blur
-    "blur": (3, 0, 0),             # ACCENT_ENABLE_BLURBEHIND (acrylic, state 4, looks the same + grain)
-}
-
-
-def _backdrop(h: int, kind: str) -> None:
-    """Sets what shows behind the window. Unlike the DWM acrylic backdrop this also works while the
-    window is inactive (the banner never takes focus). Windows offers no blur radius, only these
-    levels. ponytail: undocumented but long-stable API (WCA_ACCENT_POLICY); swap for
-    DWMWA_SYSTEMBACKDROP_TYPE if Windows ever drops it."""
-    policy = _AccentPolicy(*_BACKDROP[kind], 0)
-    data = _CompositionData(19, ctypes.cast(ctypes.byref(policy), ctypes.c_void_p), ctypes.sizeof(policy))
-    _user32.SetWindowCompositionAttribute(h, ctypes.byref(data))
-
-
-def _style_window(h: int, dark: int = 1, **colors) -> None:
-    """Windows 11 look: dark/light frame, rounded corners, optional caption/border COLORREF (0x00BBGGRR).
-    Older Windows just ignores the attributes (the call returns an error HRESULT, no exception)."""
-    for attr, value in ((20, dark), (33, 2),  # DWMWA_USE_IMMERSIVE_DARK_MODE, CORNER_PREFERENCE=round
-                        (35, colors.get("caption")), (34, colors.get("border"))):
-        if value is not None:
-            v = wintypes.DWORD(value)
-            _dwm.DwmSetWindowAttribute(h, attr, ctypes.byref(v), ctypes.sizeof(v))
-
-
+LINUX = sys.platform != "win32"  # Linux windows are transparent Qt windows; Windows styles WinForms itself
 def _icon_image() -> Image.Image:
     img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     ImageDraw.Draw(img).ellipse((4, 4, 60, 60), fill="#F26B3A")
@@ -121,8 +69,7 @@ def main() -> None:
     store.load()
     if first_run:
         store.save()  # the main window only auto-opens on the very first run
-    autostart_cmd = (f'"{sys.executable}"' if getattr(sys, "frozen", False)  # Nudge.exe (PyInstaller)
-                     else f'"{Path(sys.executable).with_name("pythonw.exe")}" -m nudge')
+    autostart_cmd = autostart_command()
 
     def apply_autostart():
         if "NUDGE_DATA" in os.environ:  # test copy: never repoint the real startup entry
@@ -145,32 +92,24 @@ def main() -> None:
             log.exception("whisper warm-up failed")
     threading.Thread(target=warm, daemon=True).start()
 
-    # ---- banner: placed with Win32 directly. pywebview's show() calls Activate() (focus steal)
-    # and its move() adds SWP_SHOWWINDOW; the process is system-DPI-aware (pywebview calls
-    # SetProcessDPIAware), so the work area is physical px and CSS px scale by the window DPI.
-    # The window is never hidden: "hidden" = parked off-screen with an empty, transparent page.
-    # A really hidden WebView shows a stale black frame when shown again; a parked one keeps
-    # composing, so the slide-in animation starts clean.
+    # ---- banner: placed through system.place_window / park_window (Win32 on Windows: parked
+    # off-screen, never hidden; Qt on Linux: really hidden). Positions are in the system's units:
+    # window_scale() turns CSS px into them.
     banner_h = [120]
     banner_area = [None]  # work area picked when the banner appears ("mouse" screen doesn't jump mid-show)
     on_screen = [False]
     hide_gen = [0]
-    PARKED = -32000
-
-    def hwnd() -> int:
-        return banner_win.native.Handle.ToInt32()
 
     def place_banner():
-        h, st = hwnd(), store.settings
-        s = _user32.GetDpiForWindow(h) / 96
-        l, t, r, b = banner_area[0] or work_area_for(st.screen)
+        st, s = store.settings, window_scale(banner_win)
         w, ht, m = round(BANNER_W[st.banner_size] * s), round(banner_h[0] * s), round(MARGIN * s)
+        if not on_screen[0]:
+            return park_window(banner_win, w, ht)
+        l, t, r, b = banner_area[0] or work_area_for(st.screen)
         vert, horiz = st.position.split("-")
         x = {"left": l + m, "center": l + (r - l - w) // 2, "right": r - w - m}[horiz]
         y = {"top": t + m, "middle": t + (b - t - ht) // 2, "bottom": b - ht - m}[vert]
-        if not on_screen[0]:
-            x = y = PARKED
-        _user32.SetWindowPos(h, -1, x, y, w, ht, 0x0010)  # HWND_TOPMOST, SWP_NOACTIVATE
+        place_window(banner_win, x, y, w, ht)
 
     def park_banner():
         on_screen[0] = False
@@ -186,7 +125,6 @@ def main() -> None:
         banner_area[0] = work_area_for(store.settings.screen)
         on_screen[0] = True
         place_banner()
-        _user32.ShowWindow(hwnd(), 4)  # SW_SHOWNOACTIVATE (no-op once shown parked at startup)
 
     def arm_auto_hide(b: Banner):
         hide_gen[0] += 1
@@ -252,36 +190,16 @@ def main() -> None:
 
     def style_frames():
         theme = api.look()["theme"]
-        dark, caption, border = FRAME[theme]
-        if main_win.native:  # created by the GUI thread; restyled again by its loaded event
-            _style_window(main_win.native.Handle.ToInt32(), dark, caption=caption)
-        if banner_win.native:
-            _style_window(hwnd(), dark, border=border)
+        style_window(main_win, theme)
+        style_window(banner_win, theme, banner=True)
         applied_theme[0] = theme
 
     def apply_glass():
         """See-through and frosted: the page paints its background at `opacity` %, text stays solid,
-        and Windows draws the desktop behind it (sharp for see-through, blurred for frosted).
-        The WebView is made transparent once over a black form (black = glass for DWM's extended frame);
-        in solid mode the page paints an opaque background, so it looks exactly as before."""
-        from System import Func, Type  # pythonnet: loaded by pywebview's WinForms backend
-        from System.Drawing import Color
-        st = store.settings
+        and the system shows the desktop behind it (sharp, or blurred for frosted)."""
         for win in (main_win, banner_win):
-            form = win.native
-            if not form:
-                continue
-
-            def do(form=form):
-                form.BackColor = Color.Black
-                form.webview.DefaultBackgroundColor = Color.Transparent
-                form.Opacity = 1.0  # never fade the whole window: text must stay solid
-            # solid also uses "clear": the opaque card/page covers it, and the empty window area
-            # around a sliding banner stays invisible instead of black
-            kind = {"solid": "clear", "clear": "clear", "frosted": "blur"}[st.window_style]
             try:
-                form.Invoke(Func[Type](do))
-                _backdrop(form.Handle.ToInt32(), kind)
+                set_glass(win, store.settings.window_style)
             except Exception:
                 log.exception("window style")
 
@@ -307,7 +225,7 @@ def main() -> None:
         elif action == "hide":
             main_win.hide()
         elif action == "quit":  # the updater's helper restarts Nudge once this process is gone
-            quit_app(icon)
+            quit_app()
 
     def on_settings(key):
         try:  # the setting is already saved; applying it to the windows must never undo that
@@ -335,11 +253,11 @@ def main() -> None:
     main_win = webview.create_window(
         "Nudge", str(UI / "main.html"), js_api=api, width=400, height=620,
         hidden=not first_run, frameless=True, resizable=False, easy_drag=False,
-        background_color="#191B24")
+        background_color="#191B24", transparent=LINUX)
     banner_win = webview.create_window(
         "Nudge banner", str(UI / "banner.html"), js_api=api, width=BANNER_W["regular"], height=120,
         frameless=True, on_top=True, focus=False, hidden=True, easy_drag=False,
-        background_color="#23252F")
+        background_color="#23252F", transparent=LINUX)
     main_win.events.loaded += style_frames
     main_win.events.loaded += apply_glass
     quitting = False
@@ -378,12 +296,10 @@ def main() -> None:
 
     def tick_loop():
         banner_win.events.loaded.wait()  # never wait on the main window: it may stay hidden all day
-        # no taskbar button / Alt-Tab entry for the banner (WS_EX_TOOLWINDOW)
-        _user32.SetWindowLongW(hwnd(), -20, _user32.GetWindowLongW(hwnd(), -20) | 0x80)
+        banner_setup(banner_win)  # no taskbar entry, always on top; parked
         style_frames()  # rounded corners, title bar and banner border in the theme's colours
         apply_glass()
         park_banner()
-        _user32.ShowWindow(hwnd(), 4)  # shown once, parked off-screen, for good (see place_banner)
         threading.Thread(target=follow_mouse, daemon=True).start()
         while True:
             try:
@@ -414,22 +330,21 @@ def main() -> None:
             time.sleep(0.25)
         log.warning("startRecording: main window JS not ready")
 
-    def quit_app(icon):
+    def quit_app():
         nonlocal quitting
         quitting = True
-        icon.stop()
+        stop_tray()
         threading.Timer(5, os._exit, (0,)).start()  # fallback if the GUI loop doesn't end
         banner_win.destroy()
         main_win.destroy()
 
-    icon = pystray.Icon("Nudge", _icon_image(), "Nudge", pystray.Menu(
-        pystray.MenuItem("Open", lambda: main_win.show(), default=True),
-        pystray.MenuItem("Record", record),
-        pystray.MenuItem("Pause nags 1h", lambda: scheduler.pause_nags(datetime.now() + timedelta(hours=1))),
-        pystray.MenuItem("Quit", quit_app)))
-    icon.run_detached()
+    stop_tray = start_tray(_icon_image(), [  # on Linux this also boots Qt: main thread, before start()
+        ("Open", lambda: main_win.show()),
+        ("Record", record),
+        ("Pause nags 1h", lambda: scheduler.pause_nags(datetime.now() + timedelta(hours=1))),
+        ("Quit", quit_app)])
 
-    webview.start()
+    webview.start(gui="qt" if LINUX else None)  # Linux: Qt, which start_tray already booted
     log.info("exited")
     logging.shutdown()
     os._exit(0)  # don't wait on CTranslate2/WebView2 threads

@@ -1,6 +1,10 @@
 'use strict';
 // Settings view. Uses $, el, api, applyLook from main.js. Every change saves at once.
 
+// Wording: Windows, or a Linux desktop (pywebview's Qt WebEngine says "X11; Linux")
+const LINUX = !navigator.userAgent.includes('Windows');
+const SYS = LINUX ? 'system' : 'Windows';
+const SYS_NAME = LINUX ? 'Your desktop' : 'Windows';
 const ACCENTS = [['#F26B3A', 'Coral'], ['#0A84FF', 'Blue'], ['#30D158', 'Green'], ['#BF5AF2', 'Purple'], ['#FF375F', 'Pink']];
 
 // [group, [[key, kind, label, options?, hint?]]]
@@ -29,21 +33,21 @@ const SCHEMA = [
     ['volume', 'slider', 'Volume'],
   ]],
   ['Look', [
-    ['theme', 'segment', 'Theme', [['dark', 'Dark'], ['light', 'Light'], ['auto', 'Match Windows']],
-      () => `Windows is in ${opts.windows_theme} mode right now${opts.values.theme === 'auto' ? ', so Nudge is too' : ''}. Match Windows switches by itself when Windows does.`],
+    ['theme', 'segment', 'Theme', [['dark', 'Dark'], ['light', 'Light'], ['auto', `Match ${SYS}`]],
+      () => `${SYS_NAME} is in ${opts.windows_theme} mode right now${opts.values.theme === 'auto' ? ', so Nudge is too' : ''}. Match ${SYS} switches by itself when ${LINUX ? 'your desktop' : 'Windows'} does.`],
     ['accent', 'accent', 'Accent colour'],
     ['window_style', 'segment', 'Transparency', [['solid', 'Off'], ['clear', 'See-through'], ['frosted', 'Frosted glass']],
       'Applies to this window and the banner. Text always stays solid.'],
     ['opacity', 'opacity', 'Background tint', null, 'Lower = more of the desktop shows through.'],
   ]],
   ['General', [
-    ['autostart', 'toggle', 'Start with Windows'],
+    ['autostart', 'toggle', LINUX ? 'Start when you log in' : 'Start with Windows'],
     ['check_updates', 'toggle', 'Check for updates automatically', null,
       'Once a day Nudge asks GitHub whether a newer version exists. Nothing about you or your reminders is sent.'],
     ['update', 'update', 'Updates'],
     ['intro', 'button', 'Intro guide', ['Show', () => showWelcome()]],
     ['report', 'button', 'Report a problem', ['Report', () => api().report_problem()],
-      'Opens a ready-filled GitHub issue (version, Windows version, recent log). You can read and edit it before sending.'],
+      'Opens a ready-filled GitHub issue (version, system version, recent log). You can read and edit it before sending.'],
   ]],
 ];
 
@@ -226,8 +230,8 @@ function control(key, kind, options) {
       const box = el('div', 'swatches');
       const sys = el('button', 'swatch system');
       sys.type = 'button';
-      sys.title = 'Windows accent colour';
-      sys.setAttribute('aria-label', 'Windows accent colour');
+      sys.title = `${LINUX ? 'Desktop' : 'Windows'} accent colour`;
+      sys.setAttribute('aria-label', sys.title);
       sys.style.background = opts.windows_accent;
       sys.setAttribute('aria-pressed', String(v.accent === 'system'));
       sys.addEventListener('click', () => setSetting('accent', 'system'));

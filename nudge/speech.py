@@ -78,6 +78,8 @@ def _add_nvidia_dll_dirs() -> bool:
     """Makes the pip/bundled CUDA DLLs loadable. False if there are none (CPU-only build)."""
     import sys
 
+    if sys.platform != "win32":  # Linux: CTranslate2 finds CUDA through the system; just try (CPU fallback)
+        return True
     found, bases = False, []
     try:
         import nvidia

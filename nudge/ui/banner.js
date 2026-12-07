@@ -116,7 +116,14 @@ function resize() {
   if (!ready) { resizePending = true; return; }
   // Synchronous on purpose: reading scrollHeight forces layout, and rAF is throttled while the
   // window is still hidden (Python renders first, then shows).
-  api().banner_resize(document.body.scrollHeight);
+  // The banner itself, with its min-height: 100vh lifted: body.scrollHeight (and the min-height)
+  // never report less than the window, so a window that starts tall (Linux) or a banner that
+  // loses rows would never get shorter.
+  const root = document.getElementById('banner');
+  root.style.minHeight = '0';
+  const h = root.offsetHeight;  // layout height: ignores the enter animation's scale
+  root.style.minHeight = '';
+  api().banner_resize(h);
 }
 
 function action(a, id = null) {
@@ -132,4 +139,10 @@ function onReady() {
   if (resizePending) resize();
 }
 window.addEventListener('pywebviewready', onReady);
+// Linux: a hidden Qt window gets its real width only once shown, after the first render measured
+// a narrow, wrapped banner. Measure again when the width changes (not the height: we set that).
+let lastWidth = innerWidth;
+window.addEventListener('resize', () => {
+  if (innerWidth !== lastWidth && current) { lastWidth = innerWidth; resize(); }
+});
 document.addEventListener('DOMContentLoaded', () => { if (window.pywebview && window.pywebview.api && Object.keys(window.pywebview.api).length) onReady(); });

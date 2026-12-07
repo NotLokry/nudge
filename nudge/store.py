@@ -12,7 +12,10 @@ from nudge.models import HistoryEntry, Parsed, Recurrence, Reminder, Settings
 
 
 def legacy_dir() -> Path:
-    return Path(os.environ["APPDATA"]) / "Nudge"
+    """%APPDATA%/Nudge on Windows, ~/.local/share/nudge on Linux."""
+    if sys.platform == "win32":
+        return Path(os.environ["APPDATA"]) / "Nudge"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "nudge"
 
 
 def app_dir() -> Path:

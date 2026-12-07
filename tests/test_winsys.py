@@ -1,7 +1,11 @@
 import time
 
-from nudge.winsys import (covers_monitor, is_fullscreen_anywhere,
-                          primary_work_area, start_instance_server)
+import pytest
+
+pytest.importorskip("winreg")  # Windows-only module
+
+from nudge.system import start_instance_server
+from nudge.winsys import covers_monitor, is_fullscreen_anywhere, primary_work_area
 
 
 def test_desktop_is_not_fullscreen():
